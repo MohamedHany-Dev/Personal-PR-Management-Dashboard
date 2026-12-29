@@ -1,0 +1,61 @@
+:host {
+  display: block;
+}
+
+li,
+form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+form {
+  padding: 8px 0 4px 17px;
+}
+
+input.input {
+  width: 210px;
+}
+
+select.input {
+  width: 100px;
+}
+
+.ask {
+  color: var(--ink-soft);
+}
+
+.problem {
+  padding: 4px 0 4px 17px;
+  color: var(--danger);
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 0 17px;
+  color: var(--ink-faint);
+}
+
+.suggestions button {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+}
+
+.suggestions button:hover {
+  outline: 1px solid var(--paper-line-strong);
+}

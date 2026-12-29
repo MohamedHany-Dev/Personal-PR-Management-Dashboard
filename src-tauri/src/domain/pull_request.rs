@@ -59,7 +59,16 @@ pub struct PullRequest {
     pub merged_at: Option<DateTime<Utc>>,
     pub head_branch: String,
     pub base_branch: String,
+    pub labels: Vec<GitHubLabel>,
     pub requested_reviewers: Vec<RequestedReviewer>,
+}
+
+/// A label as it is on GitHub. The user's own labels are a different thing: see `customization.rs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GitHubLabel {
+    pub name: String,
+    /// Six hexadecimal digits, such as "d73a4a".
+    pub color: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,16 +112,113 @@ pub struct Attention {
     pub waiting_for_me: bool,
 }
 
-pub fn review_summary(
-    _author: Option<&str>,
-    _requested: &[RequestedReviewer],
-    _reviews: &[Review],
-) -> ReviewSummary {
-    todo!()
+/// GitHub's own stand-in for accounts that no longer exist.
+const DELETED_ACCOUNT: &str = "ghost";
+
+/// Works out where each reviewer stands, and from that the pull request.
+///
+/// A reviewer's latest verdict counts: approve, request changes, or dismissed. A
+/// later comment does not take a verdict back. Being asked again does. The
+/// author's own reviews are replies, not reviews, so they never count.
+pub fn review_summary(author: Option<&str>, requested: &[RequestedReviewer], reviews: &[Review]) -> ReviewSummary {
+    let mut submitted: Vec<&Review> = reviews
+        .iter()
+        .filter(|review| review.state != ReviewState::Pending)
+        .filter(|review| !is_same_login(review.reviewer.as_deref(), author))
+        .collect();
+    submitted.sort_by_key(|review| (review.submitted_at, review.id));
+
+    let mut reviewers: Vec<ReviewerStatus> = Vec::new();
+    for review in submitted {
+        let login = review.reviewer.as_deref().unwrap_or(DELETED_ACCOUNT);
+        let state = match review.state {
+            ReviewState::Approved => ReviewerState::Approved,
+            ReviewState::ChangesRequested => ReviewerState::ChangesRequested,
+            ReviewState::Dismissed => ReviewerState::Dismissed,
+            ReviewState::Commented | ReviewState::Pending => ReviewerState::Commented,
+        };
+        match reviewers.iter_mut().find(|r| r.login.eq_ignore_ascii_case(login)) {
+            Some(known) if state == ReviewerState::Commented && known.state != ReviewerState::Commented => {}
+            Some(known) => {
+                known.state = state;
+                known.reviewed_at = review.submitted_at;
+            }
+            None => reviewers.push(ReviewerStatus {
+                login: login.to_owned(),
+                kind: ReviewerKind::User,
+                is_bot: review.is_bot,
+                state,
+                reviewed_at: review.submitted_at,
+            }),
+        }
+    }
+
+    for asked in requested {
+        let known = reviewers
+            .iter_mut()
+            .find(|r| r.kind == asked.kind && r.login.eq_ignore_ascii_case(&asked.login));
+        match known {
+            Some(known) => known.state = ReviewerState::Requested,
+            None => reviewers.push(ReviewerStatus {
+                login: asked.login.clone(),
+                kind: asked.kind,
+                is_bot: false,
+                state: ReviewerState::Requested,
+                reviewed_at: None,
+            }),
+        }
+    }
+
+    let anyone = |state| reviewers.iter().any(|r| r.state == state);
+    let status = if anyone(ReviewerState::ChangesRequested) {
+        ReviewStatus::ChangesRequested
+    } else if anyone(ReviewerState::Approved) {
+        ReviewStatus::Approved
+    } else if reviewers
+        .iter()
+        .any(|r| r.state == ReviewerState::Commented && !r.is_bot)
+    {
+        ReviewStatus::Commented
+    } else {
+        // Includes a review bot's comments: no person has looked yet.
+        ReviewStatus::Pending
+    };
+    ReviewSummary { status, reviewers }
 }
 
-pub fn attention(_pr: &PullRequest, _summary: &ReviewSummary, _me: Option<&str>) -> Attention {
-    todo!()
+pub fn attention(pr: &PullRequest, summary: &ReviewSummary, me: Option<&str>) -> Attention {
+    if pr.state != PullRequestState::Open || pr.is_draft {
+        return Attention::default();
+    }
+    let someone_is_asked = !pr.requested_reviewers.is_empty();
+    let waiting_for_author = match summary.status {
+        ReviewStatus::ChangesRequested => true,
+        ReviewStatus::Commented => !someone_is_asked,
+        ReviewStatus::Pending | ReviewStatus::Approved => false,
+    };
+    let waiting_for_review = match summary.status {
+        ReviewStatus::Pending => true,
+        ReviewStatus::Commented => someone_is_asked,
+        ReviewStatus::ChangesRequested | ReviewStatus::Approved => false,
+    };
+    // GitHub does not tell a read-only token who belongs to a team, so a request
+    // to a team never counts as a request to me.
+    let i_am_asked = pr
+        .requested_reviewers
+        .iter()
+        .any(|r| r.kind == ReviewerKind::User && is_same_login(Some(&r.login), me));
+    let i_am_the_author = is_same_login(pr.author.as_deref(), me);
+
+    Attention {
+        waiting_for_review,
+        waiting_for_author,
+        waiting_for_me: i_am_asked || (i_am_the_author && waiting_for_author),
+    }
+}
+
+/// GitHub logins ignore case. Two unknown people are never the same person.
+pub fn is_same_login(a: Option<&str>, b: Option<&str>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b))
 }
 
 #[cfg(test)]
@@ -134,11 +240,17 @@ mod tests {
     }
 
     fn bot_review(id: i64, state: ReviewState) -> Review {
-        Review { is_bot: true, ..review(id, "helper[bot]", state) }
+        Review {
+            is_bot: true,
+            ..review(id, "helper[bot]", state)
+        }
     }
 
     fn user(login: &str) -> RequestedReviewer {
-        RequestedReviewer { kind: ReviewerKind::User, login: login.into() }
+        RequestedReviewer {
+            kind: ReviewerKind::User,
+            login: login.into(),
+        }
     }
 
     fn status(requested: &[RequestedReviewer], reviews: &[Review]) -> ReviewStatus {
@@ -164,6 +276,7 @@ mod tests {
             merged_at: None,
             head_branch: "login".into(),
             base_branch: "main".into(),
+            labels: vec![],
             requested_reviewers: requested.to_vec(),
         }
     }
@@ -269,7 +382,10 @@ mod tests {
 
     #[test]
     fn my_unsubmitted_review_is_ignored() {
-        let draft = Review { submitted_at: None, ..review(1, "ana", ReviewState::Pending) };
+        let draft = Review {
+            submitted_at: None,
+            ..review(1, "ana", ReviewState::Pending)
+        };
         let summary = review_summary(Some("author"), &[], &[draft]);
         assert_eq!(summary.status, ReviewStatus::Pending);
         assert!(summary.reviewers.is_empty());
@@ -277,7 +393,10 @@ mod tests {
 
     #[test]
     fn a_review_from_a_deleted_account_still_counts() {
-        let ghost = Review { reviewer: None, ..review(1, "x", ReviewState::Approved) };
+        let ghost = Review {
+            reviewer: None,
+            ..review(1, "x", ReviewState::Approved)
+        };
         let summary = review_summary(None, &[], &[ghost]);
         assert_eq!(summary.status, ReviewStatus::Approved);
         assert_eq!(summary.reviewers[0].login, "ghost");
@@ -285,7 +404,10 @@ mod tests {
 
     #[test]
     fn requested_teams_are_listed_as_teams() {
-        let team = RequestedReviewer { kind: ReviewerKind::Team, login: "Platform".into() };
+        let team = RequestedReviewer {
+            kind: ReviewerKind::Team,
+            login: "Platform".into(),
+        };
         let summary = review_summary(Some("author"), &[team], &[]);
         assert_eq!(summary.reviewers[0].kind, ReviewerKind::Team);
         assert_eq!(summary.reviewers[0].state, ReviewerState::Requested);
@@ -296,7 +418,13 @@ mod tests {
     #[test]
     fn a_fresh_pr_waits_for_review() {
         let turn = attention_for(&pull_request(&[]), &[], "someone");
-        assert_eq!(turn, Attention { waiting_for_review: true, ..Attention::default() });
+        assert_eq!(
+            turn,
+            Attention {
+                waiting_for_review: true,
+                ..Attention::default()
+            }
+        );
     }
 
     #[test]
@@ -345,19 +473,28 @@ mod tests {
 
     #[test]
     fn a_team_with_my_name_is_not_me() {
-        let team = RequestedReviewer { kind: ReviewerKind::Team, login: "me".into() };
+        let team = RequestedReviewer {
+            kind: ReviewerKind::Team,
+            login: "me".into(),
+        };
         assert!(!attention_for(&pull_request(&[team]), &[], "me").waiting_for_me);
     }
 
     #[test]
     fn drafts_wait_for_nobody() {
-        let pr = PullRequest { is_draft: true, ..pull_request(&[user("me")]) };
+        let pr = PullRequest {
+            is_draft: true,
+            ..pull_request(&[user("me")])
+        };
         assert_eq!(attention_for(&pr, &[], "me"), Attention::default());
     }
 
     #[test]
     fn closed_prs_wait_for_nobody() {
-        let pr = PullRequest { state: PullRequestState::Merged, ..pull_request(&[user("me")]) };
+        let pr = PullRequest {
+            state: PullRequestState::Merged,
+            ..pull_request(&[user("me")])
+        };
         assert_eq!(attention_for(&pr, &[], "me"), Attention::default());
     }
 }

@@ -31,7 +31,11 @@ pub type Result<T, E = AppError> = std::result::Result<T, E>;
 
 impl AppError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into(), retry_at: None }
+        Self {
+            kind,
+            message: message.into(),
+            retry_at: None,
+        }
     }
 
     pub fn validation(message: impl Into<String>) -> Self {

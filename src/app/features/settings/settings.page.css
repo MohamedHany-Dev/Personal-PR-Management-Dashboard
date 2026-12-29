@@ -1,0 +1,121 @@
+:host {
+  display: block;
+  height: 100%;
+  overflow: auto;
+  container: page / inline-size;
+}
+
+.settings {
+  padding: 18px 0 32px;
+}
+
+h1 {
+  padding: 0 20px 14px;
+}
+
+section {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 740px);
+  gap: 8px 24px;
+  padding: 20px 20px 22px;
+  border-top: 1px solid var(--line);
+}
+
+h2 {
+  font: 600 0.875rem/1.5 var(--font);
+}
+
+strong {
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.faint {
+  color: var(--ink-faint);
+}
+
+.problem {
+  margin-top: 6px;
+  color: var(--danger);
+}
+
+p + .row,
+p + app-connect-form {
+  display: flex;
+  margin-top: 10px;
+}
+
+p + app-connect-form {
+  margin-top: 16px;
+}
+
+.question {
+  max-width: 480px;
+  margin-top: 8px;
+}
+
+.cancel {
+  margin: 10px 0 0 20px;
+}
+
+/* The user's own labels sit on paper, like in the details. */
+.paper {
+  border-top-color: var(--paper-line);
+  border-bottom: 1px solid var(--paper-line);
+  background: var(--paper);
+}
+
+.paper h2,
+.paper p {
+  color: var(--paper-ink);
+}
+
+.paper + section {
+  border-top: 0;
+}
+
+.fields {
+  display: grid;
+  gap: 12px;
+}
+
+.fields div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fields label {
+  width: 120px;
+}
+
+select.input {
+  width: 180px;
+}
+
+input[type='number'] {
+  width: 64px;
+}
+
+.theme {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 14px 3px 0;
+}
+
+.about {
+  padding: 14px 20px 0;
+  border-top: 1px solid var(--line);
+}
+
+@container page (max-width: 700px) {
+  section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

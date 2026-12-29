@@ -1,0 +1,272 @@
+:host {
+  display: block;
+  height: 100%;
+  overflow: auto;
+  container: page / inline-size;
+}
+
+/* First run */
+
+.setup {
+  max-width: 660px;
+  padding: 48px 32px 32px;
+}
+
+.intro {
+  max-width: 540px;
+  margin: 6px 0 24px;
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+}
+
+.cancel {
+  margin: 10px 0 0 20px;
+}
+
+.done {
+  position: sticky;
+  bottom: 0;
+  padding: 14px 0;
+  background: var(--surface);
+}
+
+/* Dashboard */
+
+.dashboard {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
+  gap: 20px 28px;
+  max-width: 1240px;
+  padding: 18px 20px 32px;
+}
+
+header,
+.cards {
+  grid-column: 1 / -1;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cards a {
+  position: relative;
+  display: grid;
+  align-content: start;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.cards a:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-hover);
+}
+
+.label {
+  padding-right: 24px;
+  color: var(--ink-soft);
+}
+
+strong {
+  margin: 4px 0 1px;
+  font: 600 1.75rem/1.2 var(--font-display);
+}
+
+.detail {
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+}
+
+.cards app-icon {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+  color: var(--ink-faint);
+}
+
+.review.some app-icon,
+.stale.some app-icon {
+  color: var(--pending);
+}
+
+.blocked.some app-icon {
+  color: var(--changes);
+}
+
+/* What the user marked, on paper like everywhere else. */
+.cards .blocked {
+  border-color: var(--paper-line);
+  background: var(--paper);
+}
+
+.cards .blocked .label,
+.cards .blocked .detail {
+  color: var(--paper-ink);
+}
+
+/* Lists */
+
+h2 {
+  padding-bottom: 6px;
+  font: 600 0.875rem/1.4 var(--font);
+}
+
+.queue ul,
+.activity ul {
+  border-top: 1px solid var(--line);
+}
+
+li {
+  display: flex;
+  gap: 10px;
+  padding: 9px 0;
+}
+
+.queue li,
+.activity li {
+  border-bottom: 1px solid var(--line);
+}
+
+li div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+li a,
+li button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+}
+
+li a:hover,
+li button:hover {
+  text-decoration: underline;
+}
+
+li p,
+.more {
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+}
+
+.queue li a {
+  font-size: 0.875rem;
+}
+
+.queue li .priority {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  width: 32px;
+  margin: -9px 0;
+  background: var(--paper);
+}
+
+.reason {
+  flex: none;
+  max-width: 40%;
+  color: var(--ink-soft);
+  text-align: right;
+}
+
+.mine .reason {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.none {
+  color: var(--ink-faint);
+}
+
+.rest {
+  display: inline-block;
+  margin-top: 10px;
+}
+
+.side {
+  display: grid;
+  align-content: start;
+  gap: 20px;
+}
+
+.follow-ups {
+  padding: 12px 14px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+
+.follow-ups h2 {
+  padding-bottom: 2px;
+  color: var(--paper-ink);
+}
+
+.follow-ups li {
+  padding: 5px 0;
+}
+
+.follow-ups li:last-child {
+  padding-bottom: 0;
+}
+
+.follow-ups li app-icon,
+.follow-ups p,
+.follow-ups .none {
+  color: var(--paper-ink);
+}
+
+.follow-ups .due app-icon {
+  color: var(--pending);
+}
+
+.follow-ups .due p {
+  font-weight: 600;
+}
+
+.activity app-icon {
+  margin-top: 2px;
+  color: var(--ink-faint);
+}
+
+.activity .approved {
+  color: var(--approved);
+}
+.activity .merged {
+  color: var(--merged);
+}
+.activity .changes_requested {
+  color: var(--changes);
+}
+.activity .commented {
+  color: var(--commented);
+}
+
+@container page (max-width: 860px) {
+  .dashboard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cards {
+    gap: 8px;
+  }
+  .cards a {
+    padding: 10px 11px;
+  }
+}

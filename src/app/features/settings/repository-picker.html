@@ -1,0 +1,134 @@
+<div class="tools">
+  <input
+    #find
+    type="search"
+    class="input"
+    aria-label="Find a repository"
+    placeholder="Find a repository"
+    [value]="query()"
+    (input)="query.set(find.value)"
+  />
+  @if (selectable(shown()).length && !areAllSelected(shown())) {
+    <button type="button" class="button" (click)="select(shown())">
+      {{ query() ? 'Select ' + selectable(shown()).length + ' found' : 'Select all ' + selectable(shown()).length }}
+    </button>
+  }
+  @if (isAnySelected(shown())) {
+    <button type="button" class="button" (click)="clear(shown())">{{ query() ? 'Clear found' : 'Clear all' }}</button>
+  }
+</div>
+
+<p class="summary" role="status">
+  @if (store.isLoadingAccessible()) {
+    Asking GitHub for your repositories…
+  } @else {
+    {{ summary() }}
+  }
+</p>
+@if (store.accessibleError(); as error) {
+  <p class="problem" role="alert">
+    {{ error.message }}
+    <button type="button" class="button" (click)="store.loadAccessible()">Try again</button>
+  </p>
+}
+
+@if (isConnected() && store.organizationsLeftOut() !== null) {
+  @if (store.organizationsLeftOut(); as leftOut) {
+    <div class="left-out" role="status">
+      <p>
+        <app-icon name="warning" />
+        <span>
+          @if (leftOut === 1) {
+            GitHub left out one organization, because it uses single sign-on and your token is not authorized for it
+            yet.
+          } @else {
+            GitHub left out {{ leftOut }} organizations, because they use single sign-on and your token is not
+            authorized for them yet.
+          }
+          On GitHub, choose “Configure SSO” next to the token and authorize it. Then look again.
+        </span>
+      </p>
+      <ng-container [ngTemplateOutlet]="check" />
+    </div>
+  } @else {
+    <details>
+      <summary>Is an organization missing?</summary>
+      @if (tokenKind() === 'fine_grained') {
+        <p>
+          Your token covers one owner. Of everyone else, GitHub shows it only what is public. To see your organization
+          next to your own repositories, use a classic token.
+        </p>
+        <button type="button" class="button" (click)="tokenTooNarrow.emit()">Use a classic token</button>
+        <p>If you made the token for the organization, one of its owners may still have to approve it on GitHub.</p>
+      } @else {
+        <p>Your token covers everything you can see, but an organization may not accept it:</p>
+        <ul class="reasons">
+          <li>If it uses single sign-on, choose “Configure SSO” next to the token on GitHub and authorize it.</li>
+          <li>
+            If it does not allow classic tokens, PRFlow can only see it with a fine-grained token, made for that
+            organization alone.
+          </li>
+          <li>For private repositories, the token needs the “repo” scope.</li>
+        </ul>
+        <ng-container [ngTemplateOutlet]="check" />
+      }
+    </details>
+  }
+}
+<ng-template #check>
+  <div class="tools">
+    <button type="button" class="button" (click)="account.openTokenPage('classic_tokens')">
+      Open my tokens on GitHub<app-icon name="external" />
+    </button>
+    <button type="button" class="button" [disabled]="store.isLoadingAccessible()" (click)="store.loadAccessible()">
+      Look again
+    </button>
+  </div>
+</ng-template>
+
+@for (owner of owners(); track owner.name) {
+  <div class="owner">
+    <h3>{{ owner.name }}</h3>
+    @if (owner.items.length > 1 && !query()) {
+      @if (areAllSelected(owner.items)) {
+        <button type="button" (click)="clear(owner.items)">
+          Clear all<span class="visually-hidden"> in {{ owner.name }}</span>
+        </button>
+      } @else {
+        <button type="button" (click)="select(owner.items)">
+          Select all<span class="visually-hidden"> in {{ owner.name }}</span>
+        </button>
+      }
+    }
+  </div>
+  <ul>
+    @for (item of owner.items; track item.id) {
+      <li>
+        <label>
+          <input #box type="checkbox" [checked]="item.monitored" (change)="toggle(item, box)" />
+          <span>{{ item.name }}</span>
+          @if (item.isPrivate) {
+            <app-icon name="lock" title="Private" />
+          }
+          @if (item.isArchived) {
+            &ngsp;<span class="faint">Archived</span>
+          }
+          @if (item.monitored?.openPullRequests; as open) {
+            &ngsp;<span class="faint">{{ open }} open</span>
+          }
+        </label>
+        @if (item.monitored?.error; as error) {
+          <p class="problem"><app-icon name="warning" />{{ error.message }}</p>
+        }
+      </li>
+    }
+  </ul>
+} @empty {
+  @if (query()) {
+    <p class="faint">No repository by that name.</p>
+  } @else if (!isConnected()) {
+    <p class="faint">Connect GitHub to see your repositories.</p>
+  } @else if (!store.isLoadingAccessible() && !store.accessibleError()) {
+    <p class="faint">This token cannot see any repository. Edit it on GitHub and add some.</p>
+  }
+}

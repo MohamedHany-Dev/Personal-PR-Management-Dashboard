@@ -1,6 +1,6 @@
 [package]
 name = "prflow"
-version = "0.1.0"
+version = "0.2.0"
 description = "PRFlow: a local-first desktop tracker for GitHub pull requests"
 edition = "2024"
 rust-version = "1.92"
@@ -17,6 +17,29 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+url = "2"
+
+# Windows' own TLS, so company proxies and certificates work as they do in the browser.
+reqwest = { version = "0.13", default-features = false, features = ["charset", "gzip", "http2", "json", "native-tls", "system-proxy"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+# The access token: kept in Windows Credential Manager, redacted from debug output.
+keyring = { version = "4", default-features = false, features = ["v1"] }
+secrecy = { version = "0.10", features = ["serde"] }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["net", "rt-multi-thread"] }
+wiremock = "0.6"
 
 # Line numbers in our own backtraces, nothing for dependencies: keeps links fast.
 [profile.dev]

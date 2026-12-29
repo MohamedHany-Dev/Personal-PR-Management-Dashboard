@@ -1,2 +1,88 @@
 # Personal PR Management Dashboard
 
+PRFlow is a Windows app that brings the open pull requests of all your GitHub repositories together. You add your own priorities, labels, notes and follow-ups. They stay on your PC: PRFlow only ever reads from GitHub.
+
+![The dashboard with what waits for you, the review queue, follow-ups and recent activity](docs/images/dashboard.png)
+
+- **One page per person.** Click a name to see everything that person has open, from every repository.
+- **One list for everything**, sorted out by who it waits for: you, a reviewer or its author. It shows the labels from GitHub. You can search it and combine filters.
+- **Your own layer on top**: priority, labels of your own, notes, why something is blocked, and when to come back to it. A sync never changes any of it.
+- **Works offline.** What was synced stays readable, and your own part stays editable.
+
+![Everything one person has open, from three repositories](docs/images/person.png)
+
+## Install
+
+You need 64-bit Windows 11 or 10. PRFlow was tested on Windows 11.
+
+1. Run `PRFlow_0.2.0_x64-setup.exe`. It installs for your Windows account only, so it needs no administrator.
+2. The installer is not signed, so Windows may warn about an unknown publisher. Choose **More info**, then **Run anyway**.
+3. Open PRFlow from the Start menu.
+
+To update, run the newer installer, and choose **Do not uninstall** when it asks. Your data stays as it is.
+
+## Connect GitHub
+
+On its first start, PRFlow asks whose repositories you want to see. That decides which kind of personal access token you need:
+
+| Owners                        | Kind of token                                                                                                                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One: you, or one organization | **Fine-grained**, with read-only access to pull requests. Choose the owner on GitHub's page, and all repositories or the ones you want.                                                      |
+| Several                       | **Classic**, with the `repo` scope, because GitHub limits a fine-grained token to one owner. Guard it well: PRFlow only reads, but whoever has this token can also change your repositories. |
+
+PRFlow opens GitHub's page for the right kind, with everything else filled in.
+
+Then choose the repositories to follow: one by one, per owner, or all at once.
+
+### An organization is missing
+
+In the settings, **Is an organization missing?** above the repositories says what to do with the token you use. These are the reasons:
+
+- **The token covers one owner.** Every fine-grained token does. Of everyone else, GitHub shows it only public repositories. Use a classic token.
+- **The organization uses single sign-on.** Choose **Configure SSO** next to your classic token in [your list of tokens](https://github.com/settings/tokens) and authorize it. PRFlow tells you when GitHub leaves an organization out for this reason.
+- **The organization has to approve a fine-grained token**, and has not done so yet. Ask one of its owners.
+- **The organization does not allow classic tokens.** Then PRFlow can only show it with a fine-grained token made for that organization alone.
+
+## Where your data is
+
+| What            | Where                                                |
+| --------------- | ---------------------------------------------------- |
+| The token       | Windows Credential Manager, as `github-token.PRFlow` |
+| Everything else | The folder `%LOCALAPPDATA%\com.prflow.desktop`       |
+
+For a backup, close PRFlow and copy that folder.
+
+Uninstalling leaves both in place, so a later installation continues where you stopped. To remove them too, tick **Delete the application data** in the uninstaller.
+
+## Keyboard
+
+| Key                | In a list                                          |
+| ------------------ | -------------------------------------------------- |
+| `↑` `↓` or `K` `J` | Move                                               |
+| `Enter`            | Open the details                                   |
+| `O`                | Open the pull request on GitHub                    |
+| `/`                | Search                                             |
+| `Esc`              | Step back: out of a field, then out of the details |
+
+## Develop
+
+You need [Node.js](https://nodejs.org) 24, [Rust](https://rustup.rs) 1.92 or later, and a C toolchain. There are two:
+
+- Microsoft's C++ Build Tools, the usual choice. Installing them takes an administrator.
+- GNU, which does not: run `rustup default stable-x86_64-pc-windows-gnu` and put GCC from [WinLibs](https://winlibs.com) on your PATH. PRFlow was built and tested with this one.
+
+Run `npm install` once. After that:
+
+| Command                                 | What it does                                                                                             |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `npm run tauri dev`                     | Starts the app and reloads it as you edit. It has its own token and data, apart from an installed PRFlow |
+| `npm run start:demo`                    | Shows the window in a browser, with made-up data, at `http://localhost:4300`                             |
+| `npm test`                              | Tests the window                                                                                         |
+| `cargo test --lib` in `src-tauri`       | Tests the Rust side                                                                                      |
+| `npm run e2e:build`, then `npm run e2e` | Tests the real app from end to end, against a made-up GitHub                                             |
+| `npm run tauri build`                   | Builds the installer, in `src-tauri/target/release/bundle/nsis`                                          |
+
+- [How PRFlow is built](docs/architecture.md)
+- [What it stores](docs/data-model.md)
+- [What changed in each version](CHANGELOG.md)
+- [The requirements it follows](PRFlow-Requirements.md)

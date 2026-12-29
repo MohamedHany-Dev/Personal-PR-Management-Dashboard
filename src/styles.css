@@ -1,1 +1,273 @@
-/* You can add global styles to this file, and also import other style files */
+/*
+ * Colour carries meaning only. What comes from GitHub sits on cool neutral
+ * surfaces. What lives only on this PC sits on warm "paper".
+ */
+:root {
+  color-scheme: light dark;
+
+  --canvas: light-dark(#eff2f6, #0f1419);
+  --surface: light-dark(#ffffff, #161d25);
+  --surface-hover: light-dark(#f3f6f9, #1c2530);
+  --surface-selected: light-dark(#e3eaf3, #243243);
+  --line: light-dark(#dbe1e8, #28333f);
+  --line-strong: light-dark(#7f8c9b, #66768a);
+
+  --ink: light-dark(#17202a, #e9eef4);
+  --ink-soft: light-dark(#465361, #b0bbc7);
+  --ink-faint: light-dark(#5a6775, #97a4b2);
+  --link: light-dark(#1d5fb0, #86b8f5);
+  --focus: light-dark(#1d5fb0, #86b8f5);
+
+  --accent: light-dark(#1c2530, #e9eef4);
+  --accent-hover: light-dark(#33404f, #ffffff);
+  --on-accent: light-dark(#ffffff, #17202a);
+
+  --paper: light-dark(#fdf6e4, #231e13);
+  --paper-raised: light-dark(#fffdf7, #2c2618);
+  --paper-line: light-dark(#ecdfbf, #40361f);
+  --paper-line-strong: light-dark(#94814f, #8a7846);
+  --paper-ink: light-dark(#67531d, #d9c68f);
+
+  --approved: light-dark(#1a7f4b, #4cc38a);
+  --changes: light-dark(#c4342b, #ff8077);
+  --pending: light-dark(#a86400, #f0a63a);
+  --commented: light-dark(#4a6f98, #8fb0d6);
+  --draft: light-dark(#66727f, #93a0ae);
+  --merged: light-dark(#7a4fc9, #b99af5);
+  --danger: light-dark(#b42a21, #ff9088);
+
+  --label-gray: light-dark(#66727f, #93a0ae);
+  --label-red: light-dark(#cf3a30, #f4756b);
+  --label-orange: light-dark(#c25a10, #f08a45);
+  --label-yellow: light-dark(#957000, #e0b72e);
+  --label-green: light-dark(#23844f, #54bf86);
+  --label-teal: light-dark(#0f7f86, #3fbcc3);
+  --label-blue: light-dark(#2a6fc9, #6fa8f2);
+  --label-purple: light-dark(#7a4fc9, #ab8bf0);
+  --label-pink: light-dark(#c03a80, #ee7fb4);
+
+  --shadow: 0 8px 28px light-dark(rgb(23 32 42 / 0.16), rgb(0 0 0 / 0.5));
+  --radius: 8px;
+  --radius-small: 5px;
+
+  --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  height: 100%;
+  background: var(--canvas);
+}
+
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  font: 400 0.8125rem/1.45 var(--font);
+  color: var(--ink);
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+dl,
+dd,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+h1 {
+  font: 600 1.375rem/1.25 var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+ul {
+  list-style: none;
+}
+
+fieldset {
+  min-width: 0;
+  border: 0;
+}
+
+a {
+  color: var(--link);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+::selection {
+  background: light-dark(#bcd4f2, #31527a);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  font-weight: 500;
+  text-decoration: none;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.button:disabled {
+  color: var(--ink-faint);
+  border-color: var(--line);
+}
+
+.button.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.button.primary:disabled {
+  opacity: 0.6;
+}
+
+.button.danger {
+  color: var(--danger);
+}
+
+.button.plain {
+  border-color: transparent;
+  background: none;
+  color: var(--link);
+}
+
+.button.plain:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--ink-faint);
+}
+
+.icon-button:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+/* Fields */
+
+.input {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+.input::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+
+textarea.input {
+  display: block;
+  resize: vertical;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+/* Menus open next to the button that names them. */
+
+[popover] {
+  position-area: block-end span-inline-end;
+  position-try-fallbacks:
+    flip-inline,
+    flip-block,
+    flip-block flip-inline;
+  margin: 4px 0;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,125 @@
+<table>
+  <thead>
+    <tr>
+      <th scope="col" class="priority" [attr.aria-sort]="direction('priority')">
+        <button type="button" title="Sort by priority" (click)="sortBy('priority')">
+          <span class="visually-hidden">Priority</span>
+          <app-priority-bars priority="none" />
+          <ng-container [ngTemplateOutlet]="arrow" [ngTemplateOutletContext]="{ $implicit: direction('priority') }" />
+        </button>
+      </th>
+      <th scope="col" class="subject" [attr.aria-sort]="direction('title', 'repository')">
+        <button type="button" (click)="sortBy('title')">
+          Pull request
+          <ng-container [ngTemplateOutlet]="arrow" [ngTemplateOutletContext]="{ $implicit: direction('title') }" />
+        </button>
+        <button type="button" (click)="sortBy('repository')">
+          Repository
+          <ng-container [ngTemplateOutlet]="arrow" [ngTemplateOutletContext]="{ $implicit: direction('repository') }" />
+        </button>
+      </th>
+      <th scope="col" class="author" [attr.aria-sort]="direction('author')">
+        <button type="button" (click)="sortBy('author')">
+          Author
+          <ng-container [ngTemplateOutlet]="arrow" [ngTemplateOutletContext]="{ $implicit: direction('author') }" />
+        </button>
+      </th>
+      <th scope="col" class="reviewers"><span>Reviewers</span></th>
+      <th scope="col" class="status" [attr.aria-sort]="direction('status')">
+        <button type="button" (click)="sortBy('status')">
+          Review status
+          <ng-container [ngTemplateOutlet]="arrow" [ngTemplateOutletContext]="{ $implicit: direction('status') }" />
+        </button>
+      </th>
+      <th scope="col" class="created" [attr.aria-sort]="direction('created')">
+        <button type="button" (click)="sortBy('created')">
+          Created
+          <ng-container [ngTemplateOutlet]="arrow" [ngTemplateOutletContext]="{ $implicit: direction('created') }" />
+        </button>
+      </th>
+      <th scope="col" class="updated" [attr.aria-sort]="direction('updated')">
+        <button type="button" (click)="sortBy('updated')">
+          Last activity
+          <ng-container [ngTemplateOutlet]="arrow" [ngTemplateOutletContext]="{ $implicit: direction('updated') }" />
+        </button>
+      </th>
+      <th scope="col" class="open"><span class="visually-hidden">GitHub</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    @for (pr of drawn(); track pr.id) {
+      <tr [attr.data-id]="pr.id" [class.selected]="pr.id === selectedId()" (click)="onRowClick($event, pr.id)">
+        <td class="priority" [title]="priorityName(pr.local.priority) + ' priority'">
+          <app-priority-bars [priority]="pr.local.priority" />
+          <span class="visually-hidden">{{ priorityName(pr.local.priority) }}</span>
+        </td>
+        <th scope="row" class="subject">
+          <button type="button" class="title">{{ pr.title }}</button>
+          <div class="where">
+            <span class="repository">{{ pr.repository }}</span>&ngsp;<span class="number">#{{ pr.number }}</span
+            >&ngsp;
+            @for (label of pr.labels.slice(0, 3); track label.name) {
+              <app-github-label [label]="label" />&ngsp;
+            }
+            @if (pr.labels.length > 3) {
+              <span class="more" [title]="names(pr.labels.slice(3))">+{{ pr.labels.length - 3 }}</span
+              >&ngsp;
+            }
+            <app-local-marks [pr]="pr" />
+          </div>
+        </th>
+        <td class="author">
+          @if (pr.author; as author) {
+            <a [routerLink]="['/people', author]" [title]="'Everything ' + author + ' opened'">
+              <app-avatar [login]="author" /><span>{{ author }}</span>
+            </a>
+          } @else {
+            <span class="gone">Deleted account</span>
+          }
+        </td>
+        <td class="reviewers">
+          <ul>
+            @for (reviewer of pr.reviewers.slice(0, 3); track reviewer.login) {
+              <li [title]="describeReviewer(reviewer)">
+                <app-avatar [login]="reviewer.login" />
+                <app-icon [name]="reviewerIcon(reviewer)" [class]="reviewer.state" />
+                <span class="visually-hidden">{{ describeReviewer(reviewer) }}</span>
+              </li>
+            }
+            @if (pr.reviewers.length > 3) {
+              <li class="more">+{{ pr.reviewers.length - 3 }}</li>
+            }
+          </ul>
+        </td>
+        <td class="status"><app-review-status [pr]="pr" /></td>
+        <td class="created" [title]="formatDateTime(pr.createdAt)">
+          <span>{{ formatAge(pr.createdAt, context().now) }}</span>&ngsp;
+          <span class="date">{{ formatDay(pr.createdAt) }}</span>
+        </td>
+        <td class="updated" [title]="formatDateTime(pr.updatedAt)">
+          <span>{{ formatRelative(pr.updatedAt, context().now) }}</span>&ngsp;
+          @if (isStale(pr, context())) {
+            <span class="stale"><app-icon name="stale" />Stale</span>
+          }
+        </td>
+        <td class="open">
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="Open on GitHub"
+            title="Open on GitHub (O)"
+            (click)="openOnGitHub.emit(pr.id)"
+          >
+            <app-icon name="external" />
+          </button>
+        </td>
+      </tr>
+    }
+  </tbody>
+</table>
+
+<ng-template #arrow let-direction>
+  @if (direction) {
+    <app-icon [name]="direction === 'ascending' ? 'up' : 'down'" />
+  }
+</ng-template>

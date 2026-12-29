@@ -1,7 +1,35 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Everything the PRFlow window may ask the Rust side to do.",
-  "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "description": "Everything the PRFlow window may ask the Rust side to do. Nothing else gets through.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-connection",
+    "allow-connect-github",
+    "allow-disconnect-github",
+    "allow-open-token-page",
+    "allow-list-accessible-repositories",
+    "allow-list-monitored-repositories",
+    "allow-set-repositories-monitored",
+    "allow-list-pull-requests",
+    "allow-list-recent-activity",
+    "allow-open-pull-request",
+    "allow-set-priority",
+    "allow-set-notes",
+    "allow-set-blocked",
+    "allow-set-follow-up",
+    "allow-set-pull-request-labels",
+    "allow-list-labels",
+    "allow-create-label",
+    "allow-update-label",
+    "allow-delete-label",
+    "allow-get-sync-status",
+    "allow-sync-now",
+    "allow-get-settings",
+    "allow-update-settings"
+  ]
 }

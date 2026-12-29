@@ -1,0 +1,64 @@
+<ul>
+  @for (label of store.labels(); track label.id) {
+    <li>
+      <i aria-hidden="true" [style.background]="'var(--label-' + label.color + ')'"></i>
+      <input
+        #name
+        class="input"
+        maxlength="40"
+        [attr.aria-label]="'Name of ' + label.name"
+        [value]="label.name"
+        (blur)="rename(label, name)"
+        (keydown.enter)="name.blur()"
+      />
+      <select
+        #color
+        class="input"
+        [attr.aria-label]="'Colour of ' + label.name"
+        [value]="label.color"
+        (change)="recolor(label, color)"
+      >
+        @for (option of colors; track option) {
+          <option [value]="option" [selected]="option === label.color">{{ option }}</option>
+        }
+      </select>
+      @if (doomed() === label.id) {
+        <span class="ask">{{ uses(label) }}</span>
+        <button type="button" class="button danger" (click)="delete(label)">Yes, delete</button>
+        <button type="button" class="button" (click)="doomed.set(null)">Keep it</button>
+      } @else {
+        <button
+          type="button"
+          class="icon-button"
+          title="Delete"
+          [attr.aria-label]="'Delete ' + label.name"
+          (click)="doomed.set(label.id)"
+        >
+          <app-icon name="trash" />
+        </button>
+      }
+    </li>
+  }
+</ul>
+
+<form (submit)="addNamed($event, newName, newColor)">
+  <input #newName class="input" maxlength="40" aria-label="New label" placeholder="New label" />
+  <select #newColor class="input" aria-label="Colour of the new label">
+    @for (option of colors; track option) {
+      <option [value]="option">{{ option }}</option>
+    }
+  </select>
+  <button class="button">Add label</button>
+</form>
+@if (problem(); as problem) {
+  <p class="problem" role="alert">{{ problem }}</p>
+}
+
+@if (suggestions().length) {
+  <p class="suggestions">
+    <span>Suggestions</span>
+    @for (suggestion of suggestions(); track suggestion.name) {
+      <button type="button" (click)="add(suggestion)"><app-label-chip [label]="{ id: 0, ...suggestion }" /></button>
+    }
+  </p>
+}

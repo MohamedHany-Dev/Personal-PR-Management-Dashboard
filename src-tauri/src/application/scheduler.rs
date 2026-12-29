@@ -1,0 +1,456 @@
+//! Decides when to sync, and runs every sync. One task does both, so two can never overlap.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use serde::Serialize;
+use tokio::sync::Notify;
+
+use super::connection;
+use super::context::AppContext;
+use super::sync::sync_all;
+use crate::domain::error::{AppError, ErrorKind, Result};
+use crate::infrastructure::github::RateLimit;
+use crate::infrastructure::persistence::{repositories, settings};
+
+/// The pause after a run that could not reach GitHub, and the shortest pause of all.
+const SHORT_PAUSE: TimeDelta = TimeDelta::minutes(1);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncStatus {
+    pub is_running: bool,
+    /// Repositories finished in the current run, of `total`.
+    pub done: usize,
+    pub total: usize,
+    pub current_repository: Option<String>,
+    pub last_success_at: Option<DateTime<Utc>>,
+    pub next_sync_at: Option<DateTime<Utc>>,
+    /// Why the latest run ended early. Problems with one repository are kept with that repository.
+    pub error: Option<AppError>,
+    pub rate_limit: Option<RateLimit>,
+}
+
+pub struct Scheduler {
+    ctx: Arc<AppContext>,
+    status: Mutex<SyncStatus>,
+    on_change: Box<dyn Fn(SyncStatus) + Send + Sync>,
+    requested: Notify,
+    replan: Notify,
+}
+
+struct LastRun {
+    finished_at: DateTime<Utc>,
+    stopped_by: Option<AppError>,
+}
+
+impl Scheduler {
+    /// `on_change` hears about every step, in order.
+    pub fn new(ctx: Arc<AppContext>, on_change: impl Fn(SyncStatus) + Send + Sync + 'static) -> Self {
+        Self {
+            ctx,
+            status: Mutex::default(),
+            on_change: Box::new(on_change),
+            requested: Notify::new(),
+            replan: Notify::new(),
+        }
+    }
+
+    pub fn status(&self) -> SyncStatus {
+        self.lock().clone()
+    }
+
+    /// Syncs now, or once more after the sync that is already running.
+    pub fn request_sync(&self) {
+        self.requested.notify_one();
+    }
+
+    /// Call after changing the settings or the account.
+    pub fn replan(&self) {
+        self.replan.notify_one();
+    }
+
+    /// Runs until the task is aborted.
+    pub async fn run(&self) {
+        let mut last_run = None;
+        self.update(|status| status.last_success_at = self.last_success_at());
+        loop {
+            let next = self.plan(last_run.as_ref());
+            self.update(|status| match next {
+                Ok(next) => status.next_sync_at = next,
+                Err(error) => status.error = Some(error),
+            });
+            let next = self.lock().next_sync_at;
+            tokio::select! {
+                biased;
+                () = self.requested.notified() => {}
+                () = self.replan.notified() => continue,
+                () = until(next) => {}
+            }
+            last_run = Some(self.sync_once().await);
+        }
+    }
+
+    fn plan(&self, last_run: Option<&LastRun>) -> Result<Option<DateTime<Utc>>> {
+        let interval = self.ctx.db.with(|c| settings::load(c))?.sync_interval_minutes;
+        let is_connected = connection::current(&self.ctx)?.is_connected;
+        Ok(next_run(interval, is_connected, last_run, Utc::now()))
+    }
+
+    async fn sync_once(&self) -> LastRun {
+        self.update(|status| {
+            *status = SyncStatus {
+                is_running: true,
+                last_success_at: status.last_success_at,
+                error: status.error.take(),
+                rate_limit: status.rate_limit,
+                ..SyncStatus::default()
+            }
+        });
+        let report = sync_all(&self.ctx, &|progress| {
+            self.update(|status| {
+                status.done = progress.done;
+                status.total = progress.total;
+                status.current_repository = Some(progress.repository);
+            });
+        })
+        .await;
+        // Having no account yet is where everyone starts, not a failure.
+        let error = report
+            .stopped_by
+            .clone()
+            .filter(|error| error.kind != ErrorKind::NotConnected);
+        self.update(|status| {
+            *status = SyncStatus {
+                last_success_at: self.last_success_at(),
+                error,
+                rate_limit: self.ctx.github.rate_limit(),
+                ..SyncStatus::default()
+            }
+        });
+        LastRun {
+            finished_at: Utc::now(),
+            stopped_by: report.stopped_by,
+        }
+    }
+
+    fn last_success_at(&self) -> Option<DateTime<Utc>> {
+        self.ctx
+            .db
+            .with(|c| repositories::last_success_at(c))
+            .unwrap_or_default()
+    }
+
+    fn update(&self, change: impl FnOnce(&mut SyncStatus)) {
+        let status = {
+            let mut status = self.lock();
+            change(&mut status);
+            status.clone()
+        };
+        (self.on_change)(status);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, SyncStatus> {
+        self.status.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// When to sync without being asked. `None` means only on request.
+fn next_run(
+    interval_minutes: u32,
+    is_connected: bool,
+    last_run: Option<&LastRun>,
+    now: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    if interval_minutes == 0 || !is_connected {
+        return None;
+    }
+    let Some(LastRun {
+        finished_at,
+        stopped_by,
+    }) = last_run
+    else {
+        return Some(now);
+    };
+    let soon = *finished_at + SHORT_PAUSE;
+    match stopped_by {
+        Some(error) if error.kind == ErrorKind::Unauthorized => None,
+        Some(error) if error.kind == ErrorKind::Offline => Some(soon),
+        Some(AppError {
+            retry_at: Some(retry_at),
+            ..
+        }) => Some(soon.max(*retry_at)),
+        _ => Some(*finished_at + TimeDelta::minutes(interval_minutes.into())),
+    }
+}
+
+/// Watches the clock instead of one long timer, which would stand still while the PC sleeps.
+async fn until(time: Option<DateTime<Utc>>) {
+    let Some(time) = time else {
+        return std::future::pending().await;
+    };
+    while let Ok(left) = (time - Utc::now()).to_std()
+        && !left.is_zero()
+    {
+        tokio::time::sleep(left.min(Duration::from_secs(30))).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::error::ErrorKind;
+    use crate::domain::settings::{Settings, Theme};
+    use crate::infrastructure::github::GitHubUser;
+    use crate::infrastructure::persistence::{account, settings};
+    use crate::test_support::{World, token};
+    use chrono::TimeDelta;
+    use serde_json::json;
+    use std::time::Duration;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    // When ---------------------------------------------------------------------
+
+    fn at(time: &str) -> DateTime<Utc> {
+        format!("2026-12-29T{time}Z").parse().unwrap()
+    }
+
+    fn ended(stopped_by: Option<AppError>) -> LastRun {
+        LastRun {
+            finished_at: at("09:00:00"),
+            stopped_by,
+        }
+    }
+
+    #[test]
+    fn syncs_at_start_and_then_follows_the_interval() {
+        assert_eq!(next_run(10, true, None, at("08:00:00")), Some(at("08:00:00")));
+        assert_eq!(
+            next_run(10, true, Some(&ended(None)), at("09:00:01")),
+            Some(at("09:10:00"))
+        );
+        assert_eq!(
+            next_run(60, true, Some(&ended(None)), at("09:00:01")),
+            Some(at("10:00:00"))
+        );
+    }
+
+    #[test]
+    fn does_nothing_by_itself_when_switched_off_or_disconnected() {
+        for last_run in [
+            None,
+            Some(ended(None)),
+            Some(ended(Some(AppError::new(ErrorKind::Offline, "")))),
+        ] {
+            assert_eq!(next_run(0, true, last_run.as_ref(), at("09:00:01")), None);
+            assert_eq!(next_run(10, false, last_run.as_ref(), at("09:00:01")), None);
+        }
+    }
+
+    #[test]
+    fn rejected_token_pauses_periodic_sync() {
+        let rejected = ended(Some(AppError::new(ErrorKind::Unauthorized, "")));
+        assert_eq!(next_run(10, true, Some(&rejected), at("09:00:01")), None);
+    }
+
+    #[test]
+    fn waits_for_the_rate_limit_reset() {
+        let limited = |until| ended(Some(AppError::new(ErrorKind::RateLimited, "").retry_at(until)));
+        assert_eq!(
+            next_run(5, true, Some(&limited(at("09:45:00"))), at("09:00:01")),
+            Some(at("09:45:00"))
+        );
+        assert_eq!(
+            next_run(60, true, Some(&limited(at("09:02:00"))), at("09:00:01")),
+            Some(at("09:02:00"))
+        );
+        // A reset that has already passed must not turn into a tight loop.
+        assert_eq!(
+            next_run(10, true, Some(&limited(at("08:59:00"))), at("09:00:01")),
+            Some(at("09:01:00"))
+        );
+    }
+
+    #[test]
+    fn tries_again_soon_after_being_offline() {
+        let offline = ended(Some(AppError::new(ErrorKind::Offline, "")));
+        assert_eq!(next_run(60, true, Some(&offline), at("09:00:01")), Some(at("09:01:00")));
+    }
+
+    // How ----------------------------------------------------------------------
+
+    struct Running {
+        server: MockServer,
+        ctx: Arc<AppContext>,
+        scheduler: Arc<Scheduler>,
+        history: Arc<Mutex<Vec<SyncStatus>>>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    impl Running {
+        /// Starts the scheduler. GitHub takes `latency` to answer that acme/api has no pull requests.
+        async fn start(world: World, latency: Duration) -> Self {
+            let World { server, ctx } = world;
+            Mock::given(path("/repos/acme/api/pulls"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([])).set_delay(latency))
+                .mount(&server)
+                .await;
+            let ctx = Arc::new(ctx);
+            let history = Arc::new(Mutex::new(Vec::new()));
+            let log = history.clone();
+            let scheduler = Arc::new(Scheduler::new(ctx.clone(), move |status| {
+                log.lock().unwrap().push(status)
+            }));
+            let running = scheduler.clone();
+            let task = tokio::spawn(async move { running.run().await });
+            Self {
+                server,
+                ctx,
+                scheduler,
+                history,
+                task,
+            }
+        }
+
+        async fn until(&self, what: &str, condition: impl Fn(&SyncStatus) -> bool) {
+            for _ in 0..1000 {
+                if condition(&self.scheduler.status()) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("never happened: {what}. Status: {:?}", self.scheduler.status());
+        }
+
+        /// Waits for a finished run whose follow-up is planned (or known not to come).
+        async fn until_idle(&self) {
+            self.until("a finished run", |s| !s.is_running && s.last_success_at.is_some())
+                .await;
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            self.until("no further run", |s| !s.is_running).await;
+        }
+
+        async fn runs(&self) -> usize {
+            self.server.received_requests().await.unwrap().len()
+        }
+
+        fn save_interval(&self, sync_interval_minutes: u32) {
+            save_interval(&self.ctx, sync_interval_minutes);
+            self.scheduler.replan();
+        }
+    }
+
+    fn save_interval(ctx: &AppContext, sync_interval_minutes: u32) {
+        let changed = Settings {
+            sync_interval_minutes,
+            stale_after_days: 7,
+            theme: Theme::System,
+        };
+        ctx.db.write(|c| settings::save(c, changed)).unwrap();
+    }
+
+    fn minutes_until(time: Option<DateTime<Utc>>) -> i64 {
+        (time.expect("a planned sync") - Utc::now() + TimeDelta::seconds(5)).num_minutes()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reports_every_step_of_a_run() {
+        let running = Running::start(World::connected().await, Duration::ZERO).await;
+        running.until_idle().await;
+        running.until("a plan", |s| s.next_sync_at.is_some()).await;
+
+        let status = running.scheduler.status();
+        assert_eq!(status.error, None);
+        assert_eq!(minutes_until(status.next_sync_at), 10);
+        let history = running.history.lock().unwrap();
+        assert!(
+            history
+                .iter()
+                .any(|s| s.is_running && s.total == 1 && s.current_repository.as_deref() == Some("acme/api"))
+        );
+        assert_eq!(history.last(), Some(&status), "listeners know what status() says");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn requests_during_a_sync_run_once_afterwards() {
+        let running = Running::start(World::connected().await, Duration::from_millis(80)).await;
+        running.until("the first run", |s| s.is_running).await;
+        for _ in 0..3 {
+            running.scheduler.request_sync();
+        }
+        running.until_idle().await;
+        running.until_idle().await;
+        assert_eq!(running.runs().await, 2);
+
+        // Started, finished, started, finished: never two at once.
+        let mut phases: Vec<bool> = running.history.lock().unwrap().iter().map(|s| s.is_running).collect();
+        phases.dedup();
+        assert_eq!(phases.iter().filter(|is_running| **is_running).count(), 2, "{phases:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn interval_zero_only_syncs_on_request() {
+        let world = World::connected().await;
+        save_interval(&world.ctx, 0);
+        let running = Running::start(world, Duration::ZERO).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(running.runs().await, 0);
+
+        running.scheduler.request_sync();
+        running.until_idle().await;
+        assert_eq!(running.runs().await, 1);
+        assert_eq!(running.scheduler.status().next_sync_at, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_interval_applies_at_once() {
+        let running = Running::start(World::connected().await, Duration::ZERO).await;
+        running
+            .until("a plan", |s| s.next_sync_at.is_some() && s.last_success_at.is_some())
+            .await;
+        running.save_interval(30);
+        running
+            .until("the new plan", |s| {
+                s.next_sync_at.is_some_and(|at| minutes_until(Some(at)) == 30)
+            })
+            .await;
+        running.save_interval(0);
+        running.until("no plan", |s| s.next_sync_at.is_none()).await;
+        assert_eq!(running.runs().await, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn waits_quietly_for_an_account_and_syncs_once_there_is_one() {
+        let world = World::disconnected().await;
+        world.monitor(1, "acme", "api");
+        let running = Running::start(world, Duration::ZERO).await;
+        running.scheduler.request_sync();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(running.runs().await, 0);
+        assert_eq!(
+            running.scheduler.status().error,
+            None,
+            "having no account yet is not a failure"
+        );
+
+        running.ctx.tokens.save(&token()).unwrap();
+        let mona = GitHubUser {
+            id: 7,
+            login: "mona".into(),
+            name: None,
+        };
+        running.ctx.db.write(|c| account::save(c, &mona, Utc::now())).unwrap();
+        running.scheduler.request_sync();
+        running.until_idle().await;
+        assert_eq!(running.runs().await, 1);
+        running.until("a plan", |s| s.next_sync_at.is_some()).await;
+    }
+}

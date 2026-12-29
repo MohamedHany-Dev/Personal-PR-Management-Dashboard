@@ -1,0 +1,260 @@
+:host {
+  display: block;
+  overflow: auto;
+  scroll-padding: 34px 0 8px;
+  container: list / inline-size;
+}
+
+table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+th,
+td {
+  padding: 8px 8px 9px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+}
+
+/* Column widths. The subject takes what is left. */
+.priority {
+  width: 48px;
+}
+.author {
+  width: 132px;
+}
+.reviewers {
+  width: 104px;
+}
+.status {
+  width: 154px;
+}
+.created {
+  width: 82px;
+}
+.updated {
+  width: 116px;
+}
+.open {
+  width: 44px;
+}
+
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 0;
+  background: var(--surface);
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 32px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+thead button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: inherit;
+}
+
+thead button:hover {
+  color: var(--ink);
+}
+
+thead .subject button + button {
+  margin-left: 12px;
+}
+
+thead app-icon {
+  --icon-size: 12px;
+}
+
+/* The priority is the user's own, so its column is paper. */
+.priority {
+  padding-inline: 16px 8px;
+  background: var(--paper);
+  border-bottom-color: var(--paper-line);
+}
+
+tbody tr {
+  cursor: default;
+}
+
+tbody tr:hover > :not(.priority) {
+  background: var(--surface-hover);
+}
+
+tbody tr.selected > :not(.priority) {
+  background: var(--surface-selected);
+}
+
+tbody tr:has(.title:focus-visible) > .subject {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.title {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.title:focus-visible {
+  outline: none;
+}
+
+.where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  margin-top: 1px;
+  color: var(--ink-soft);
+}
+
+.repository {
+  overflow-wrap: anywhere;
+}
+
+.number {
+  margin-right: 2px;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.author a {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.author a span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.author a:hover span {
+  text-decoration: underline;
+}
+
+/* On a person's page every author is that person. */
+:host(.one-author) .author {
+  display: none;
+}
+
+.gone,
+.date,
+.more {
+  color: var(--ink-faint);
+}
+
+.reviewers ul {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.reviewers li {
+  position: relative;
+}
+
+.reviewers li app-icon {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  border-radius: 50%;
+  background: var(--surface);
+  --icon-size: 12px;
+}
+
+.requested {
+  color: var(--pending);
+}
+.approved {
+  color: var(--approved);
+}
+.changes_requested {
+  color: var(--changes);
+}
+.commented {
+  color: var(--commented);
+}
+.dismissed {
+  color: var(--draft);
+}
+
+.created,
+.updated {
+  font-variant-numeric: tabular-nums;
+}
+
+.created span,
+.updated span {
+  display: block;
+}
+
+.updated .stale {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-soft);
+  --icon-size: 13px;
+}
+
+.stale app-icon {
+  color: var(--pending);
+}
+
+.open {
+  padding: 4px 8px;
+}
+
+/* In a narrow window the columns that the details also show give way. */
+@container list (max-width: 880px) {
+  .reviewers,
+  .author app-avatar {
+    display: none;
+  }
+  .author {
+    width: 98px;
+  }
+  .status {
+    width: 144px;
+  }
+  .created {
+    width: 66px;
+  }
+  .updated {
+    width: 100px;
+  }
+  .open {
+    width: 40px;
+    padding-left: 2px;
+  }
+}
+
+@container list (max-width: 700px) {
+  .updated {
+    display: none;
+  }
+}

@@ -1,0 +1,115 @@
+<aside aria-label="Details">
+  <header>
+    <p class="where">
+      <span>{{ pr().repository }}</span>&ngsp;<span class="number">#{{ pr().number }}</span>
+      <button type="button" class="icon-button" aria-label="Close details" title="Close (Esc)" (click)="closed.emit()">
+        <app-icon name="close" />
+      </button>
+    </p>
+    <h2 #heading tabindex="-1">{{ pr().title }}</h2>
+    <button type="button" class="button primary" (click)="openOnGitHub.emit()">
+      Open on GitHub<app-icon name="external" />
+    </button>
+  </header>
+
+  <section class="github" aria-label="From GitHub">
+    <dl>
+      <dt>Review</dt>
+      <dd><app-review-status [pr]="pr()" /></dd>
+
+      <dt>Author</dt>
+      <dd>
+        @if (pr().author; as author) {
+          <a class="person" [routerLink]="['/people', author]"><app-avatar [login]="author" />{{ author }}</a>
+        } @else {
+          Deleted account
+        }
+      </dd>
+
+      <dt>Reviewers</dt>
+      <dd>
+        <ul>
+          @for (reviewer of pr().reviewers; track reviewer.login) {
+            <li class="person">
+              <app-avatar [login]="reviewer.login" />
+              <span>
+                {{ describeReviewer(reviewer) }}
+                @if (reviewer.reviewedAt; as at) {
+                  <span class="faint" [title]="formatDateTime(at)">{{ formatRelative(at, now()) }}</span>
+                }
+              </span>
+            </li>
+          } @empty {
+            <li>No one yet</li>
+          }
+        </ul>
+      </dd>
+
+      <dt>Labels</dt>
+      <dd class="labels">
+        @for (label of pr().labels; track label.name) {
+          <app-github-label [label]="label" />&ngsp;
+        } @empty {
+          None
+        }
+      </dd>
+
+      <dt>Branch</dt>
+      <dd class="branch">
+        <code>{{ pr().headBranch }}</code>&ngsp;<span class="faint">into</span>&ngsp;<code>{{ pr().baseBranch }}</code>
+      </dd>
+
+      <dt>Created</dt>
+      <dd>
+        {{ formatDateTime(pr().createdAt) }}
+        <span class="faint">{{ formatRelative(pr().createdAt, now()) }}</span>
+      </dd>
+
+      <dt>Last activity</dt>
+      <dd>
+        {{ formatDateTime(pr().updatedAt) }}
+        <span class="faint">{{ formatRelative(pr().updatedAt, now()) }}</span>
+      </dd>
+    </dl>
+  </section>
+
+  <section class="paper" aria-labelledby="only-here">
+    <h3 id="only-here"><app-icon name="lock" />Only on this PC</h3>
+
+    <app-priority-picker [priority]="pr().local.priority" (priorityChange)="store.setPriority(pr().id, $event)" />
+
+    <app-label-picker [labelIds]="pr().local.labelIds" (labelIdsChange)="store.setLabels(pr().id, $event)" />
+
+    <div>
+      <label class="check">
+        <input #blocked type="checkbox" [checked]="pr().local.isBlocked" (change)="setBlocked(blocked.checked)" />
+        Blocked
+      </label>
+      @if (pr().local.isBlocked) {
+        <input
+          class="input"
+          maxlength="500"
+          aria-label="Reason"
+          placeholder="What is it waiting for?"
+          [appAutosave]="pr().local.blockReason"
+          (saved)="setReason($event)"
+        />
+      }
+    </div>
+
+    <app-follow-up-editor [at]="pr().local.followUpAt" (atChange)="store.setFollowUp(pr().id, $event)" />
+
+    <div>
+      <label class="name" for="notes">Notes</label>
+      <textarea
+        id="notes"
+        class="input"
+        rows="5"
+        maxlength="20000"
+        placeholder="Saved as you type"
+        [appAutosave]="pr().local.notes"
+        (saved)="store.setNotes(pr().id, $event)"
+      ></textarea>
+    </div>
+  </section>
+</aside>

@@ -42,12 +42,31 @@
                   "maximumError": "8kB"
                 }
               ],
-              "outputHashing": "all"
+              "outputHashing": "all",
+              "optimization": {
+                "scripts": true,
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": false
+                },
+                "fonts": true
+              }
             },
             "development": {
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "demo": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "fileReplacements": [
+                {
+                  "replace": "src/app/core/backend/backend.provider.ts",
+                  "with": "src/app/core/backend/backend.provider.demo.ts"
+                }
+              ]
             }
           },
           "defaultConfiguration": "production"
@@ -60,6 +79,9 @@
             },
             "development": {
               "buildTarget": "prflow:build:development"
+            },
+            "demo": {
+              "buildTarget": "prflow:build:demo"
             }
           },
           "defaultConfiguration": "development"

@@ -42,6 +42,30 @@ Phases 1 to 5 of the spec, plus the installer from phase 8. This covers the MVP 
 - *Waiting for author*: open, not draft, and `changes_requested`, or `commented` with nobody still requested.
 - *Waiting for me*: open, not draft, and either I am a requested reviewer, or it is my PR and it is waiting for its author.
 
+## Decided while building
+
+Where the plan met reality. The last column says what it costs if the decision was wrong.
+
+| Decision | Why | If it is wrong |
+|---|---|---|
+| The connect form asks whose repositories you want to see. One owner takes a fine-grained token, several take a classic one with the `repo` scope | GitHub limits a fine-grained token to one owner, and "everything of one person on one page" may span several | Someone uses a token that can do more than PRFlow needs. The form warns about that |
+| PRFlow shows the labels from GitHub as well (0.2.0), apart from the user's own. In the filter, labels from different repositories count as one when their names match, whatever the case | Asked for after 0.1.1. Someone who ticks "bug" means every repository's | Two labels that share a name but mean different things cannot be told apart |
+| Upgrading to 0.2.0 forgets the ETags of all lists | GitHub would answer "not modified", and labels of unchanged pull requests would never arrive | Every list is read in full once more |
+| Pull requests are listed by creation date, not by last change | One that changes while PRFlow reads page after page cannot slip between two pages | Nothing visible: the order is not used |
+| A sync saves 60 pull requests at a time, not a whole repository | GitHub's limit per minute would make a very large repository start over forever | A sync that was cut short shows some pull requests newer than others until the next one |
+| A pull request GitHub no longer knows is closed here without a date | The date is unknown, and "just now" would be made up | It is missing from the recent activity |
+| Without a connection, PRFlow tries again after a minute, whatever the interval | Waiting an hour for the next try would look broken | One failed attempt per minute while offline |
+| "Only when I ask" also means no sync at the start | That is what it says | One more click after opening |
+| If the database cannot be opened, the window still appears and says why | A window that never opens explains nothing | None |
+| Only installed versions refuse to open twice | A development build can then run next to an installed PRFlow | Two development windows are possible |
+| Long lists are drawn 100 rows at a time while scrolling | Opening the details took 0.8 seconds with 1000 rows | None seen: search, filters and keys work on the whole list |
+| Label suggestions appear only for someone who has no labels yet | Later they would be in the way | A name has to be typed |
+| Deleting the app's data in the uninstaller also deletes the token | It would otherwise stay behind in Credential Manager | The token has to be entered again |
+| PRFlow brings its own Windows manifest, and `build.rs` hides the one MinGW adds | With two it is unclear which one Windows reads | The look of standard dialogs |
+| Styles are allowed by Tauri's nonce, not by `'unsafe-inline'` | Tauri switches `'unsafe-inline'` off, so the window had no styles at all | The end-to-end test fails at once |
+
+Known limit: text typed in the last 0.4 seconds before the window closes is not saved.
+
 ## Global Constraints
 
 - "PRFlow must run as a normal Windows desktop application": no terminal, dev server or hosted backend at runtime.
@@ -93,10 +117,10 @@ e2e/                            mock GitHub server + driver for the real desktop
 
 **Interfaces:** Produces `prflow_lib::run()`, npm scripts `start`, `build`, `test`, `tauri`.
 
-- [ ] Generate Angular with routing, plain CSS, no SSR, no git. Add `@tauri-apps/cli`, `@tauri-apps/api`.
-- [ ] Create `src-tauri` with `frontendDist: ../dist/prflow/browser`, `devUrl: http://localhost:4200`, CSP `default-src 'self'`.
-- [ ] Run `npx tauri build --debug --no-bundle`. Expected: `src-tauri/target/debug/prflow.exe`.
-- [ ] Launch it. Expected: a window titled PRFlow showing the Angular page, and `objdump -p` lists no MinGW DLLs.
+- [x] Generate Angular with routing, plain CSS, no SSR, no git. Add `@tauri-apps/cli`, `@tauri-apps/api`.
+- [x] Create `src-tauri` with `frontendDist: ../dist/prflow/browser`, `devUrl: http://localhost:4200`, CSP `default-src 'self'`.
+- [x] Run `npx tauri build --debug --no-bundle`. Expected: `src-tauri/target/debug/prflow.exe`.
+- [x] Launch it. Expected: a window titled PRFlow showing the Angular page, and `objdump -p` lists no MinGW DLLs.
 
 ### Task 2: SQLite foundation
 
@@ -110,8 +134,8 @@ e2e/                            mock GitHub server + driver for the real desktop
 
 Tables: `monitored_repositories`, `pull_requests`, `requested_reviewers`, `pull_request_reviews`, `pull_request_metadata`, `local_labels`, `pull_request_labels`, `sync_state`, `github_account`, `app_settings`. The last two hold one row each. `FullName` is a generated column; `LastSyncedAt` lives only in `sync_state`. `pull_request_metadata` and `pull_request_labels` reference PRs with `ON DELETE RESTRICT`.
 
-- [ ] Tests: `creates_schema_and_enables_foreign_keys` (`PRAGMA foreign_keys` = 1, `user_version` = 1); `reopening_keeps_data`; `reopening_does_not_rerun_migrations`; `backs_up_an_existing_database_before_upgrading` (a second migration leaves `prflow.v1.bak.db` holding the old rows); `failed_migration_rolls_back` (`user_version` unchanged); `refuses_a_database_from_a_newer_version` (kind `Storage`).
-- [ ] Implement. WAL, `busy_timeout` 5000, `foreign_keys` ON, each migration in its own transaction, `VACUUM INTO` for the backup.
+- [x] Tests: `creates_schema_and_enables_foreign_keys` (`PRAGMA foreign_keys` = 1, `user_version` = 1); `reopening_keeps_data`; `reopening_does_not_rerun_migrations`; `backs_up_an_existing_database_before_upgrading` (a second migration leaves `prflow.v1.bak.db` holding the old rows); `failed_migration_rolls_back` (`user_version` unchanged); `refuses_a_database_from_a_newer_version` (kind `Storage`).
+- [x] Implement. WAL, `busy_timeout` 5000, `foreign_keys` ON, each migration in its own transaction, `VACUUM INTO` for the backup.
 
 ### Task 3: Review rules
 
@@ -121,8 +145,8 @@ Tables: `monitored_repositories`, `pull_requests`, `requested_reviewers`, `pull_
 `review_summary(author: Option<&str>, requested: &[RequestedReviewer], reviews: &[Review]) -> ReviewSummary { status: ReviewStatus, reviewers: Vec<ReviewerStatus> }`,
 `attention(pr: &PullRequest, summary: &ReviewSummary, me: Option<&str>) -> Attention { waiting_for_review, waiting_for_author, waiting_for_me }`.
 
-- [ ] Tests, one per rule under "Review status" above, plus: `later_comment_keeps_an_earlier_approval`; `dismissed_approval_no_longer_counts`; `re_requested_reviewer_counts_as_pending_again`; `bot_comment_leaves_pr_waiting_for_review`; `bot_verdict_counts`; `logins_match_case_insensitively`; `my_unsubmitted_review_is_ignored` (state `PENDING`); `drafts_wait_for_nobody`.
-- [ ] Implement as pure functions.
+- [x] Tests, one per rule under "Review status" above, plus: `later_comment_keeps_an_earlier_approval`; `dismissed_approval_no_longer_counts`; `re_requested_reviewer_counts_as_pending_again`; `bot_comment_leaves_pr_waiting_for_review`; `bot_verdict_counts`; `logins_match_case_insensitively`; `my_unsubmitted_review_is_ignored` (state `PENDING`); `drafts_wait_for_nobody`.
+- [x] Implement as pure functions.
 
 ### Task 4: GitHub client
 
@@ -135,8 +159,8 @@ Tables: `monitored_repositories`, `pull_requests`, `requested_reviewers`, `pull_
 `pull_request(token, &RepoRef, number) -> PullRequest`, `reviews(token, &RepoRef, number) -> Vec<Review>`,
 `rate_limit(&self) -> Option<RateLimit { remaining, limit, reset_at }>`.
 
-- [ ] Tests against wiremock: `sends_version_media_type_and_bearer_token`; `follows_next_links_until_the_last_page`; `never_sends_the_token_to_another_host` (a `next` link to a foreign host gives an error and that host sees no request); `maps_401_to_unauthorized`; `maps_404_to_not_found`; `explains_sso_from_the_403_header`; `exhausted_limit_reports_when_it_resets` (`retry_at` = `x-ratelimit-reset`); `retry_after_is_honoured`; `does_not_call_github_again_before_the_reset`; `retries_502_then_succeeds`; `gives_up_after_three_attempts` (exactly 3 requests); `does_not_retry_401` (exactly 1); `unreachable_host_is_offline`; `sends_etag_and_reports_not_modified`; `keeps_no_etag_for_a_multi_page_list`; `accepts_deleted_accounts`; `token_is_absent_from_debug_output_and_errors`.
-- [ ] Implement. `per_page=100`, `sort=updated&direction=desc`, 10 s connect and 30 s total timeout, up to 3 attempts, backoff 500 ms then 1500 ms.
+- [x] Tests against wiremock: `sends_version_media_type_and_bearer_token`; `follows_next_links_until_the_last_page`; `never_sends_the_token_to_another_host` (a `next` link to a foreign host gives an error and that host sees no request); `maps_401_to_unauthorized`; `maps_404_to_not_found`; `explains_sso_from_the_403_header`; `exhausted_limit_reports_when_it_resets` (`retry_at` = `x-ratelimit-reset`); `retry_after_is_honoured`; `does_not_call_github_again_before_the_reset`; `retries_502_then_succeeds`; `gives_up_after_three_attempts` (exactly 3 requests); `does_not_retry_401` (exactly 1); `unreachable_host_is_offline`; `sends_etag_and_reports_not_modified`; `keeps_no_etag_for_a_multi_page_list`; `accepts_deleted_accounts`; `token_is_absent_from_debug_output_and_errors`.
+- [x] Implement. `per_page=100`, `sort=updated&direction=desc`, 10 s connect and 30 s total timeout, up to 3 attempts, backoff 500 ms then 1500 ms.
 
 ### Task 5: Connecting an account
 
@@ -144,8 +168,8 @@ Tables: `monitored_repositories`, `pull_requests`, `requested_reviewers`, `pull_
 
 **Interfaces:** Produces `trait TokenStore: Send + Sync { load() -> Result<Option<SecretString>, AppError>; save(&SecretString) -> Result<(), AppError>; clear() -> Result<(), AppError> }` with `WindowsTokenStore` and `MemoryTokenStore`; `AppContext { db, github, tokens }`; `connect(ctx, raw_token: String) -> Result<Connection, AppError>`, `disconnect(ctx)`, `connection(ctx) -> Connection { is_connected, login, name, token_rejected }`.
 
-- [ ] Tests: `valid_token_is_stored_and_account_shown`; `surrounding_whitespace_is_trimmed`; `rejected_token_is_not_stored` and keeps the previous account; `empty_or_malformed_token_is_refused_without_a_request`; `connection_survives_a_restart`; `disconnect_removes_the_token_but_keeps_local_data`; `connection_json_never_contains_the_token`.
-- [ ] Implement. Debug builds use the credential name `PRFlow (dev)`, so development never touches the installed app's token.
+- [x] Tests: `valid_token_is_stored_and_account_shown`; `surrounding_whitespace_is_trimmed`; `rejected_token_is_not_stored` and keeps the previous account; `empty_or_malformed_token_is_refused_without_a_request`; `connection_survives_a_restart`; `disconnect_removes_the_token_but_keeps_local_data`; `connection_json_never_contains_the_token`.
+- [x] Implement. Debug builds use the credential name `PRFlow (dev)`, so development never touches the installed app's token.
 
 ### Task 6: Repository selection and sync
 
@@ -155,8 +179,8 @@ Tables: `monitored_repositories`, `pull_requests`, `requested_reviewers`, `pull_
 
 Per repository: list open PRs (conditional). Fetch reviews only for PRs whose `updated_at` moved, six at a time. For each PR that left the open list, fetch it once to learn whether it was merged or closed. Then write everything in one transaction. An `Unauthorized`, `RateLimited` or `Offline` error ends the run; any other error is recorded on that repository and the run continues.
 
-- [ ] Tests against wiremock and in-memory SQLite: `first_sync_stores_prs_reviewers_and_reviews`; `syncing_twice_creates_no_duplicates`; `unchanged_repository_costs_one_request`; `only_changed_prs_refetch_reviews`; `merged_pr_leaves_the_open_list_with_its_merge_time`; `sync_never_touches_local_customizations`; `failure_keeps_earlier_data_and_records_the_error`; `one_failing_repository_does_not_stop_the_others`; `rejected_token_stops_the_run_and_flags_the_account`; `rate_limit_stops_the_run_with_a_resume_time`; `renamed_repository_keeps_its_prs_and_updates_its_name`; `merge_on_page_two_is_noticed`; `interrupted_sync_changes_nothing_and_the_next_one_catches_up`; `deselected_repository_is_hidden_and_returns_with_its_notes`; `invalid_repository_names_are_refused` (`../x`, empty, `a/b`).
-- [ ] Implement.
+- [x] Tests against wiremock and in-memory SQLite: `first_sync_stores_prs_reviewers_and_reviews`; `syncing_twice_creates_no_duplicates`; `unchanged_repository_costs_one_request`; `only_changed_prs_refetch_reviews`; `merged_pr_leaves_the_open_list_with_its_merge_time`; `sync_never_touches_local_customizations`; `failure_keeps_earlier_data_and_records_the_error`; `one_failing_repository_does_not_stop_the_others`; `rejected_token_stops_the_run_and_flags_the_account`; `rate_limit_stops_the_run_with_a_resume_time`; `renamed_repository_keeps_its_prs_and_updates_its_name`; `merge_on_page_two_is_noticed`; `interrupted_sync_changes_nothing_and_the_next_one_catches_up`; `deselected_repository_is_hidden_and_returns_with_its_notes`; `invalid_repository_names_are_refused` (`../x`, empty, `a/b`).
+- [x] Implement.
 
 ### Task 7: Local customisation
 
@@ -164,8 +188,8 @@ Per repository: list open PRs (conditional). Fetch reviews only for PRs whose `u
 
 **Interfaces:** Produces `set_priority(conn, pr_id, Priority, now)`, `set_notes(conn, pr_id, &str, now)`, `set_blocked(conn, pr_id, Option<&str>, now)`, `set_follow_up(conn, pr_id, Option<DateTime<Utc>>, now)`, `set_labels(conn, pr_id, &[i64])`, `list_labels`, `create_label(conn, &LabelInput, now) -> LocalLabel`, `update_label`, `delete_label`. `Priority { Critical, High, Medium, Low, None }`. `LabelColor { Gray, Red, Orange, Yellow, Green, Teal, Blue, Purple, Pink }`.
 
-- [ ] Tests: each value round-trips; `clearing_notes_leaves_an_empty_note`; `unblocking_clears_the_reason`; `label_names_are_unique_ignoring_case`; `renaming_a_label_keeps_its_assignments`; `deleting_a_label_removes_it_from_prs_only`; `unknown_pr_is_not_found`; `limits_are_enforced` (label name 1 to 40, block reason up to 500, notes up to 20 000 characters).
-- [ ] Implement.
+- [x] Tests: each value round-trips; `clearing_notes_leaves_an_empty_note`; `unblocking_clears_the_reason`; `label_names_are_unique_ignoring_case`; `renaming_a_label_keeps_its_assignments`; `deleting_a_label_removes_it_from_prs_only`; `unknown_pr_is_not_found`; `limits_are_enforced` (label name 1 to 40, block reason up to 500, notes up to 20 000 characters).
+- [x] Implement.
 
 ### Task 8: Settings, scheduler and wiring
 
@@ -173,8 +197,8 @@ Per repository: list open PRs (conditional). Fetch reviews only for PRs whose `u
 
 **Interfaces:** Produces `Settings { sync_interval_minutes: u32, stale_after_days: u32, theme: Theme }`; `Scheduler::request_sync()`, `Scheduler::status() -> SyncStatus`, `Scheduler::stop()`; event `sync-status` carrying `SyncStatus { is_running, done, total, current_repository, last_success_at, next_sync_at, error, rate_limit }`.
 
-- [ ] Tests: `requests_during_a_sync_run_once_afterwards`; `never_runs_two_syncs_at_once`; `interval_zero_only_syncs_on_request`; `waits_for_the_rate_limit_reset`; `rejected_token_pauses_periodic_sync`; `settings_reject_out_of_range_values`.
-- [ ] Implement: single-instance guard, window created in Rust with the saved theme, GitHub links opened by PR id after checking the URL starts with `https://github.com/`, scheduler stopped on exit.
+- [x] Tests: `requests_during_a_sync_run_once_afterwards`; `never_runs_two_syncs_at_once`; `interval_zero_only_syncs_on_request`; `waits_for_the_rate_limit_reset`; `rejected_token_pauses_periodic_sync`; `settings_reject_out_of_range_values`.
+- [x] Implement: single-instance guard, window created in Rust with the saved theme, GitHub links opened by PR id after checking the URL starts with `https://github.com/`, scheduler stopped on exit.
 
 ### Task 9: Angular data layer
 
@@ -182,8 +206,8 @@ Per repository: list open PRs (conditional). Fetch reviews only for PRs whose `u
 
 **Interfaces:** Produces abstract class `Backend` with one method per command; `PR_VIEWS`, `matchesView(pr, viewId, ctx)`, `peopleWithOpenPrs(prs) -> { login, count, repositoryCount }[]`, `applyFilters(prs, filters, ctx)`, `sortPullRequests(prs, sort)`, where `ctx` is `{ now: number; staleAfterDays: number }`.
 
-- [ ] Tests: `one_person_across_repositories` (three PRs by Ana in three repositories, all returned together, login case ignored); every view in section 3.4; every filter; filters combine (AND across kinds, OR within one); search hits title, author, repository, `#12` and `12`; stale boundary at exactly the threshold; age boundaries at 24 h and 48 h; priority sort is critical to none, then oldest first; a failed save restores the earlier value and reports the error.
-- [ ] Implement. `ng serve --configuration demo` runs on `FakeBackend`; no other build contains it.
+- [x] Tests: `one_person_across_repositories` (three PRs by Ana in three repositories, all returned together, login case ignored); every view in section 3.4; every filter; filters combine (AND across kinds, OR within one); search hits title, author, repository, `#12` and `12`; stale boundary at exactly the threshold; age boundaries at 24 h and 48 h; priority sort is critical to none, then oldest first; a failed save restores the earlier value and reports the error.
+- [x] Implement. `ng serve --configuration demo` runs on `FakeBackend`; no other build contains it.
 
 ### Task 10: Pull request list and detail
 
@@ -191,25 +215,25 @@ Per repository: list open PRs (conditional). Fetch reviews only for PRs whose `u
 
 **Interfaces:** Consumes Task 9. Routes `/dashboard`, `/prs/:view`, `/people/:login`, `/settings`.
 
-- [ ] Tests: choosing a person in the sidebar, or an author in a row, shows all their PRs from every repository on one page; table shows every field in section 3.4; choosing a row opens its details; arrow keys, Enter, Escape, `/` and `o` work; priority, labels, notes, blocked reason and follow-up save through the backend; the empty state tells "nothing synced yet" from "no match for these filters".
-- [ ] Implement. GitHub facts sit on cool neutral surfaces, local annotations on a warm "paper" surface headed "Only on this PC".
+- [x] Tests: choosing a person in the sidebar, or an author in a row, shows all their PRs from every repository on one page; table shows every field in section 3.4; choosing a row opens its details; arrow keys, Enter, Escape, `/` and `o` work; priority, labels, notes, blocked reason and follow-up save through the backend; the empty state tells "nothing synced yet" from "no match for these filters".
+- [x] Implement. GitHub facts sit on cool neutral surfaces, local annotations on a warm "paper" surface headed "Only on this PC".
 
 ### Task 11: Dashboard and settings
 
 **Files:** `features/dashboard/**`, `features/settings/**`.
 
-- [ ] Tests: five summary cards show the right counts and open the matching view; review queue order is mine first, then priority, then oldest; first run asks to connect, then to choose repositories; the token field is cleared after connecting; repositories can be searched, toggled, and selected all at once or per owner; labels can be created, renamed and deleted.
-- [ ] Implement.
+- [x] Tests: five summary cards show the right counts and open the matching view; review queue order is mine first, then priority, then oldest; first run asks to connect, then to choose repositories; the token field is cleared after connecting; repositories can be searched, toggled, and selected all at once or per owner; labels can be created, renamed and deleted.
+- [x] Implement.
 
 ### Task 12: Prove it in the real window
 
 **Files:** `e2e/mock-github.mjs`, `e2e/run.mjs`, `README.md`, `docs/architecture.md`, `docs/data-model.md`.
 
-- [ ] Drive the debug executable against a mock GitHub: wrong token shows the error; right token connects; repositories are chosen; PRs appear; a note, priority, label and blocked reason survive a restart; a sync with GitHub down keeps the data and shows the error; no stored file contains the token.
-- [ ] Look at every screen in light and dark, at 1280x800 and 960x600.
+- [x] Drive the debug executable against a mock GitHub: wrong token shows the error; right token connects; repositories are chosen; PRs appear; a note, priority, label and blocked reason survive a restart; a sync with GitHub down keeps the data and shows the error; no stored file contains the token.
+- [x] Look at every screen in light and dark, at 1280x800 and 960x600.
 
 ### Task 13: Installer
 
-- [ ] `npx tauri build`. Expected: `PRFlow_0.1.0_x64-setup.exe`.
-- [ ] Check its contents, that the release executable starts without development tools on `PATH`, and that it ignores the debug overrides.
-- [ ] Write installation instructions and release notes.
+- [x] `npx tauri build`. Expected: `PRFlow_0.1.0_x64-setup.exe`.
+- [x] Check its contents, that the release executable starts without development tools on `PATH`, and that it ignores the debug overrides.
+- [x] Write installation instructions and release notes.

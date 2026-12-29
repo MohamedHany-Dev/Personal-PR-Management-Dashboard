@@ -1,0 +1,42 @@
+<div class="list">
+  <header>
+    <h1>{{ title() }}</h1>
+    <p>{{ description() }}</p>
+  </header>
+  @if (scope().length) {
+    <app-filter-bar [prs]="scope()" [shown]="rows().length" [showAuthor]="!login()" [(filters)]="filters" />
+  }
+  @if (rows().length) {
+    <app-pull-request-table
+      [class.one-author]="login()"
+      [prs]="rows()"
+      [list]="list()"
+      [selectedId]="selectedId()"
+      [(sort)]="sort"
+      (choose)="choose($event)"
+      (openOnGitHub)="openOnGitHub($event)"
+    />
+    <p class="keys" aria-hidden="true">
+      <kbd>↑</kbd><kbd>↓</kbd> move <kbd>Enter</kbd> details <kbd>O</kbd> open on GitHub <kbd>/</kbd> search
+    </p>
+  } @else {
+    <div class="empty">
+      <h2>{{ emptiness().title }}</h2>
+      <p>{{ emptiness().text }}</p>
+      @if (emptiness().link; as link) {
+        <a class="button primary" routerLink="/settings">{{ link }}</a>
+      }
+      @if (emptiness().clear) {
+        <button type="button" class="button" (click)="filters.set(noFilters)">Clear filters</button>
+      }
+    </div>
+  }
+</div>
+@for (pr of selected(); track pr.id) {
+  <app-pull-request-details
+    [pr]="pr"
+    [takesFocus]="takesFocus()"
+    (closed)="close()"
+    (openOnGitHub)="openOnGitHub(pr.id)"
+  />
+}

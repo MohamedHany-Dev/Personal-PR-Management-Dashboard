@@ -1,0 +1,141 @@
+@switch (stage()) {
+  @case ('connect') {
+    <div class="setup">
+      <h1>Connect PRFlow to GitHub</h1>
+      <p class="intro">
+        See the pull requests of all your repositories in one place, and keep your own notes and priorities next to
+        them.
+      </p>
+      <app-connect-form />
+    </div>
+  }
+  @case ('choose') {
+    <div class="setup">
+      @if (isReplacingToken()) {
+        <h1>Use another token</h1>
+        <p class="intro">The repositories you have chosen stay chosen.</p>
+        <app-connect-form owners="several" (connected)="isReplacingToken.set(false)" />
+        <button type="button" class="button cancel" (click)="isReplacingToken.set(false)">Cancel</button>
+      } @else {
+        <h1>Choose the repositories to follow</h1>
+        <p class="intro">
+          Their open pull requests come together in one list. You can change this at any time in the settings.
+        </p>
+        <app-repository-picker (tokenTooNarrow)="isReplacingToken.set(true)" />
+        <div class="done">
+          <button
+            type="button"
+            class="button primary"
+            [disabled]="!repositories.monitored().length"
+            (click)="stage.set('dashboard')"
+          >
+            Show my dashboard
+          </button>
+        </div>
+      }
+    </div>
+  }
+  @default {
+    @if (unknown(); as unknown) {
+      <div class="setup" role="status">
+        <h1>{{ unknown.title }}</h1>
+        <p class="intro">{{ unknown.text }}</p>
+      </div>
+    } @else {
+      <div class="dashboard">
+        <header>
+          <h1>{{ headline() }}</h1>
+          @if (myTurn()) {
+            <a class="button" routerLink="/prs/my-turn">Show them</a>
+          }
+        </header>
+
+        <section class="cards" aria-label="Overview">
+          @for (card of cards(); track card.view) {
+            <a [routerLink]="['/prs', card.view]" [class]="card.view" [class.some]="card.amount > 0">
+              <span class="label">{{ card.name }}</span>&ngsp;<strong>{{ card.amount }}</strong
+              >&ngsp;
+              <span class="detail">{{ card.detail }}</span>
+              <app-icon [name]="card.icon" />
+            </a>
+          }
+        </section>
+
+        <section class="queue" aria-labelledby="queue">
+          <h2 id="queue">Review queue</h2>
+          <ul>
+            @for (pr of queue(); track pr.id) {
+              <li [class.mine]="pr.attention.waitingForMe">
+                <span class="priority" [title]="priorityName(pr) + ' priority'">
+                  <app-priority-bars [priority]="pr.local.priority" />
+                </span>
+                <div>
+                  <a routerLink="/prs/all" [queryParams]="{ pr: pr.id }">{{ pr.title }}</a>&ngsp;
+                  <p>
+                    {{ pr.repository }} #{{ pr.number }} · {{ pr.author ?? 'Deleted account' }} ·
+                    <span [title]="formatDateTime(pr.createdAt)">{{ formatAge(pr.createdAt, now()) }} old</span>
+                  </p>
+                </div>
+                <span class="reason">{{ reason(pr) }}</span>
+              </li>
+            } @empty {
+              <li class="none">Nothing is waiting for a review.</li>
+            }
+          </ul>
+          @if (isQueueCut()) {
+            <a class="rest" routerLink="/prs/review">All {{ waitingForReview() }} waiting for review</a>
+          }
+        </section>
+
+        <div class="side">
+          <section class="follow-ups" aria-labelledby="follow-ups">
+            <h2 id="follow-ups">Follow-ups</h2>
+            <ul>
+              @for (followUp of followUps(); track followUp.pr.id) {
+                <li [class.due]="isDue(followUp.at)">
+                  <app-icon name="bell" />
+                  <div>
+                    <a routerLink="/prs/all" [queryParams]="{ pr: followUp.pr.id }">{{ followUp.pr.title }}</a>&ngsp;
+                    <p [title]="formatDateTime(followUp.at)">Due {{ formatRelative(followUp.at, now()) }}</p>
+                  </div>
+                </li>
+              } @empty {
+                <li class="none">None set. Any pull request can have one, in its details.</li>
+              }
+            </ul>
+            @if (moreFollowUps()) {
+              <p class="more">and {{ moreFollowUps() }} later</p>
+            }
+          </section>
+
+          <section class="activity" aria-labelledby="activity">
+            <h2 id="activity">Recent activity</h2>
+            <ul>
+              @for (event of activity(); track $index) {
+                <li>
+                  <app-icon [name]="icon(event)" [class]="event.kind" />
+                  <div>
+                    {{ sentence(event) }}&ngsp;
+                    @if (isOpen(event.pullRequestId)) {
+                      <a routerLink="/prs/all" [queryParams]="{ pr: event.pullRequestId }">{{ event.title }}</a>
+                    } @else {
+                      <button type="button" title="Open on GitHub" (click)="openOnGitHub(event.pullRequestId)">
+                        {{ event.title }}
+                      </button>
+                    }
+                    &ngsp;
+                    <p [title]="formatDateTime(event.at)">
+                      {{ event.repository }} #{{ event.number }} · {{ formatRelative(event.at, now()) }}
+                    </p>
+                  </div>
+                </li>
+              } @empty {
+                <li class="none">Nothing yet.</li>
+              }
+            </ul>
+          </section>
+        </div>
+      </div>
+    }
+  }
+}

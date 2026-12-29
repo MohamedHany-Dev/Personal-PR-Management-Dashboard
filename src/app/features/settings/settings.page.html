@@ -1,0 +1,111 @@
+<div class="settings">
+  <h1>Settings</h1>
+
+  <section aria-labelledby="account">
+    <h2 id="account">GitHub account</h2>
+    <div>
+      @if (connection().isConnected) {
+        <p>
+          Connected as <strong>{{ connection().name ?? connection().login }}</strong>&ngsp;
+          @if (connection().name) {
+            <span class="faint">({{ connection().login }})</span>
+          }
+        </p>
+        @if (connection().isTokenRejected) {
+          <p class="problem">GitHub no longer accepts the token. It may have expired. Replace it to sync again.</p>
+        }
+      }
+      @if (!connection().isConnected) {
+        <app-connect-form />
+      } @else if (asks() === 'for a token' || asks() === 'for a token that covers more') {
+        <app-connect-form [owners]="asks() === 'for a token' ? undefined : 'several'" (connected)="onReplaced()" />
+        <button type="button" class="button cancel" (click)="asks.set('nothing')">Cancel</button>
+      } @else if (asks() === 'whether to disconnect') {
+        <p class="question">
+          PRFlow forgets the token and stops syncing. Your pull requests, labels and notes stay on this PC.
+        </p>
+        <div class="row">
+          <button type="button" class="button danger" (click)="disconnect()">Yes, disconnect</button>
+          <button type="button" class="button" (click)="asks.set('nothing')">Keep it</button>
+        </div>
+      } @else {
+        <div class="row">
+          <button type="button" class="button" (click)="asks.set('for a token')">Replace token</button>
+          <button type="button" class="button" (click)="asks.set('whether to disconnect')">Disconnect</button>
+        </div>
+      }
+    </div>
+  </section>
+
+  <section aria-labelledby="repositories">
+    <h2 id="repositories">Repositories</h2>
+    <app-repository-picker (tokenTooNarrow)="onTokenTooNarrow()" />
+  </section>
+
+  <section class="paper" aria-labelledby="labels">
+    <div>
+      <h2 id="labels">Labels</h2>
+      <p>Your own, only on this PC. PRFlow also shows the labels from GitHub, but never changes them.</p>
+    </div>
+    <app-label-settings />
+  </section>
+
+  <section aria-labelledby="updates">
+    <h2 id="updates">Updates</h2>
+    <div class="fields">
+      <div>
+        <label for="interval">Sync with GitHub</label>
+        <select #interval id="interval" class="input" (change)="setInterval(interval.value)">
+          @for (option of intervals; track option.minutes) {
+            <option [value]="option.minutes" [selected]="option.minutes === settings().syncIntervalMinutes">
+              {{ option.name }}
+            </option>
+          }
+        </select>
+      </div>
+      <p class="faint">
+        @if (status().lastSuccessAt; as at) {
+          <span [title]="formatDateTime(at)">Updated {{ formatRelative(at, now()) }}.</span>&ngsp;
+        }
+        @if (status().nextSyncAt; as at) {
+          <span [title]="formatDateTime(at)">Next sync {{ soon(at) }}.</span>&ngsp;
+        }
+        @if (status().rateLimit; as limit) {
+          <span>
+            {{ formatNumber(limit.remaining) }} of {{ formatNumber(limit.limit) }} requests left, renewed
+            {{ formatRelative(limit.resetAt, now()) }}.
+          </span>
+        }
+      </p>
+      <div>
+        <label for="stale">Stale after</label>
+        <input
+          #stale
+          id="stale"
+          type="number"
+          class="input"
+          min="1"
+          max="90"
+          [value]="settings().staleAfterDays"
+          (change)="setStaleAfter(stale)"
+        />
+        days without activity
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="appearance">
+    <h2 id="appearance">Appearance</h2>
+    <fieldset class="row">
+      <legend class="visually-hidden">Theme</legend>
+      @for (theme of themes; track theme.id) {
+        <label class="theme">
+          <input type="radio" name="theme" [checked]="theme.id === settings().theme" (change)="setTheme(theme.id)" />
+          {{ theme.name }}
+        </label>
+      }
+    </fieldset>
+  </section>
+
+  <p class="faint about">PRFlow {{ version }}</p>
+</div>

@@ -1,14 +1,19 @@
 //! Opens the database file and brings its schema up to date.
 
+use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use rusqlite::Connection;
 
 use crate::domain::error::{AppError, Result};
 
 /// Applied in order. A released migration is never edited: add a new file instead.
-const MIGRATIONS: &[&str] = &[include_str!("../../../migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../../migrations/0001_initial.sql"),
+    include_str!("../../../migrations/0002_github_labels.sql"),
+];
 
 pub struct Database {
     connection: Mutex<Connection>,
@@ -19,8 +24,28 @@ impl Database {
         Self::open_with(path, MIGRATIONS)
     }
 
-    fn open_with(_path: &Path, _migrations: &[&str]) -> Result<Self> {
-        Err(AppError::storage("not implemented"))
+    fn open_with(path: &Path, migrations: &[&str]) -> Result<Self> {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)
+                .map_err(|error| AppError::storage(format!("PRFlow could not create its data folder ({error}).")))?;
+        }
+        let mut connection = Connection::open(path)?;
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        prepare(&connection)?;
+        migrate(&mut connection, migrations, Some(path))?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn in_memory() -> Self {
+        let mut connection = Connection::open_in_memory().unwrap();
+        prepare(&connection).unwrap();
+        migrate(&mut connection, MIGRATIONS, None).unwrap();
+        Self {
+            connection: Mutex::new(connection),
+        }
     }
 
     /// Runs `work` with exclusive access to the connection.
@@ -28,6 +53,53 @@ impl Database {
         let mut connection = self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         work(&mut connection)
     }
+
+    /// Runs `work` in one transaction. An error undoes all of it.
+    pub fn write<T>(&self, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        self.with(|connection| {
+            let transaction = connection.transaction()?;
+            let value = work(&transaction)?;
+            transaction.commit()?;
+            Ok(value)
+        })
+    }
+}
+
+fn prepare(connection: &Connection) -> Result<()> {
+    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    Ok(())
+}
+
+fn migrate(connection: &mut Connection, migrations: &[&str], path: Option<&Path>) -> Result<()> {
+    let current = connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? as usize;
+    if current > migrations.len() {
+        return Err(AppError::storage(
+            "This data was saved by a newer version of PRFlow. Install the latest version to open it.",
+        ));
+    }
+    if let Some(path) = path
+        && (1..migrations.len()).contains(&current)
+    {
+        back_up(connection, &path.with_extension(format!("v{current}.bak.db")))?;
+    }
+    for (index, sql) in migrations.iter().enumerate().skip(current) {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(sql)?;
+        transaction.pragma_update(None, "user_version", index as u32 + 1)?;
+        transaction.commit()?;
+    }
+    Ok(())
+}
+
+/// Copies the database next to itself. Replaces the copy an earlier, failed upgrade left.
+fn back_up(connection: &Connection, target: &Path) -> Result<()> {
+    if target.exists() {
+        fs::remove_file(target)
+            .map_err(|error| AppError::storage(format!("PRFlow could not back up its data ({error}).")))?;
+    }
+    connection.execute("VACUUM INTO ?1", [target.to_string_lossy()])?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -35,6 +107,7 @@ mod tests {
     use super::*;
     use crate::domain::error::ErrorKind;
 
+    const FIRST: &[&str] = &[MIGRATIONS[0]];
     const ADD_COLUMN: &str = "ALTER TABLE local_labels ADD COLUMN position INTEGER NOT NULL DEFAULT 0;";
     const BROKEN: &str = "CREATE TABLE half_done (id INTEGER) STRICT; SELECT * FROM no_such_table;";
 
@@ -55,11 +128,35 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_write_leaves_nothing_behind() {
+        let database = Database::in_memory();
+        let result = database.write(|c| {
+            c.execute(
+                "INSERT INTO local_labels (name, color, created_at) VALUES ('Lost', 'blue', 'x')",
+                [],
+            )?;
+            Err::<(), _>(AppError::validation("changed my mind"))
+        });
+        assert_eq!(result.unwrap_err().kind, ErrorKind::Validation);
+        assert_eq!(number(&database, "SELECT count(*) FROM local_labels"), 0);
+
+        database
+            .write(|c| {
+                Ok(c.execute(
+                    "INSERT INTO local_labels (name, color, created_at) VALUES ('Kept', 'blue', 'x')",
+                    [],
+                )?)
+            })
+            .unwrap();
+        assert_eq!(number(&database, "SELECT count(*) FROM local_labels"), 1);
+    }
+
+    #[test]
     fn creates_schema_and_enables_foreign_keys() {
         let folder = tempfile::tempdir().unwrap();
         let database = Database::open(&folder.path().join("new folder").join("prflow.db")).unwrap();
         assert_eq!(number(&database, "PRAGMA foreign_keys"), 1);
-        assert_eq!(number(&database, "PRAGMA user_version"), 1);
+        assert_eq!(number(&database, "PRAGMA user_version"), MIGRATIONS.len() as i64);
         assert_eq!(number(&database, "SELECT sync_interval_minutes FROM app_settings"), 10);
     }
 
@@ -70,18 +167,26 @@ mod tests {
         add_label(&Database::open(&path).unwrap(), "Backend");
 
         let reopened = Database::open(&path).unwrap();
-        assert_eq!(number(&reopened, "SELECT count(*) FROM local_labels WHERE name = 'Backend'"), 1);
+        assert_eq!(
+            number(&reopened, "SELECT count(*) FROM local_labels WHERE name = 'Backend'"),
+            1
+        );
         assert_eq!(number(&reopened, "SELECT count(*) FROM app_settings"), 1);
-        assert_eq!(std::fs::read_dir(folder.path()).unwrap().filter(|f| {
-            f.as_ref().unwrap().file_name().to_string_lossy().contains(".bak")
-        }).count(), 0, "nothing to upgrade, so nothing to back up");
+        assert_eq!(
+            std::fs::read_dir(folder.path())
+                .unwrap()
+                .filter(|f| { f.as_ref().unwrap().file_name().to_string_lossy().contains(".bak") })
+                .count(),
+            0,
+            "nothing to upgrade, so nothing to back up"
+        );
     }
 
     #[test]
     fn backs_up_an_existing_database_before_upgrading() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("prflow.db");
-        add_label(&Database::open(&path).unwrap(), "Backend");
+        add_label(&Database::open_with(&path, FIRST).unwrap(), "Backend");
 
         let upgraded = Database::open_with(&path, &[MIGRATIONS[0], ADD_COLUMN]).unwrap();
         assert_eq!(number(&upgraded, "PRAGMA user_version"), 2);
@@ -99,19 +204,75 @@ mod tests {
     }
 
     #[test]
+    fn data_from_before_labels_were_read_is_kept_and_asked_for_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("prflow.db");
+        let before = Database::open_with(&path, FIRST).unwrap();
+        before
+            .with(|c| {
+                c.execute_batch(
+                    "INSERT INTO monitored_repositories (id, owner, name, is_private, is_enabled, added_at) VALUES (1, 'acme', 'api', 0, 1, 'x');
+                     INSERT INTO sync_state (repository_id, last_success_at, etag) VALUES (1, '2026-12-01T00:00:00Z', 'v1');
+                     INSERT INTO pull_requests (github_id, repository_id, number, title, html_url, state, is_draft, created_at, updated_at, head_branch, base_branch, last_synced_at, reviews_synced_for)
+                         VALUES (5, 1, 12, 't', 'u', 'open', 0, 'x', 'x', 'h', 'b', 'x', 'x');
+                     INSERT INTO pull_request_metadata (pull_request_id, notes, updated_at) VALUES (5, 'mine', 'x');",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        drop(before);
+
+        let after = Database::open(&path).unwrap();
+        // With the etag, GitHub would say "not modified" and never send the labels.
+        assert_eq!(
+            number(&after, "SELECT count(*) FROM sync_state WHERE etag IS NOT NULL"),
+            0
+        );
+        assert_eq!(
+            number(
+                &after,
+                "SELECT count(*) FROM sync_state WHERE last_success_at LIKE '2026%'"
+            ),
+            1
+        );
+        assert_eq!(
+            number(
+                &after,
+                "SELECT count(*) FROM pull_requests WHERE reviews_synced_for = 'x'"
+            ),
+            1
+        );
+        assert_eq!(
+            number(
+                &after,
+                "SELECT count(*) FROM pull_request_metadata WHERE notes = 'mine'"
+            ),
+            1
+        );
+        assert_eq!(number(&after, "SELECT count(*) FROM github_labels"), 0);
+        assert!(folder.path().join("prflow.v1.bak.db").exists());
+    }
+
+    #[test]
     fn failed_migration_rolls_back_and_can_be_retried() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("prflow.db");
-        add_label(&Database::open(&path).unwrap(), "Backend");
+        add_label(&Database::open_with(&path, FIRST).unwrap(), "Backend");
 
         for _ in 0..2 {
             let error = Database::open_with(&path, &[MIGRATIONS[0], BROKEN]).err().unwrap();
             assert_eq!(error.kind, ErrorKind::Storage);
         }
 
-        let untouched = Database::open(&path).unwrap();
+        let untouched = Database::open_with(&path, FIRST).unwrap();
         assert_eq!(number(&untouched, "PRAGMA user_version"), 1);
-        assert_eq!(number(&untouched, "SELECT count(*) FROM sqlite_master WHERE name = 'half_done'"), 0);
+        assert_eq!(
+            number(
+                &untouched,
+                "SELECT count(*) FROM sqlite_master WHERE name = 'half_done'"
+            ),
+            0
+        );
         assert_eq!(number(&untouched, "SELECT count(*) FROM local_labels"), 1);
     }
 
@@ -119,7 +280,7 @@ mod tests {
     fn refuses_a_database_from_a_newer_version() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("prflow.db");
-        drop(Database::open_with(&path, &[MIGRATIONS[0], ADD_COLUMN]).unwrap());
+        drop(Database::open_with(&path, &[MIGRATIONS, &[ADD_COLUMN]].concat()).unwrap());
 
         let error = Database::open(&path).err().unwrap();
         assert_eq!(error.kind, ErrorKind::Storage);

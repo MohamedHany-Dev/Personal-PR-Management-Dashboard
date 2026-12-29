@@ -7,6 +7,7 @@ macro_rules! text_enum {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
         pub enum $name { $(#[serde(rename = $text)] $variant),+ }
 
+        #[allow(dead_code)] // not every one of these enums is stored
         impl $name {
             pub fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $text),+ }
@@ -19,5 +20,9 @@ macro_rules! text_enum {
     };
 }
 
+pub mod activity;
+pub mod customization;
 pub mod error;
 pub mod pull_request;
+pub mod repository;
+pub mod settings;

@@ -1,0 +1,77 @@
+<nav aria-label="Main">
+  <ul>
+    <li>
+      <a routerLink="/dashboard" routerLinkActive="active" ariaCurrentWhenActive="page">
+        <app-icon name="dashboard" /><span class="name">Dashboard</span>
+      </a>
+    </li>
+    @for (view of main; track view.id) {
+      <li>
+        <a [routerLink]="['/prs', view.id]" routerLinkActive="active" ariaCurrentWhenActive="page">
+          <app-icon [name]="view.icon" /><span class="name">{{ view.title }}</span
+          >&ngsp;
+          @if (countIn(view.id); as count) {
+            <span class="count">{{ count }}</span>
+          }
+        </a>
+      </li>
+    }
+  </ul>
+
+  @if (people().length) {
+    <section aria-labelledby="people">
+      <h2 id="people">People</h2>
+      @if (isLong()) {
+        <input
+          #find
+          type="search"
+          class="input"
+          aria-label="Find a person"
+          placeholder="Find a person"
+          [value]="query()"
+          (input)="query.set(find.value)"
+        />
+      }
+      <ul>
+        @for (person of shownPeople(); track person.login) {
+          <li>
+            <a [routerLink]="['/people', person.login]" routerLinkActive="active" ariaCurrentWhenActive="page">
+              <app-avatar [login]="person.login" /><span class="name">{{ person.login }}</span
+              >&ngsp;
+              <span class="count">{{ person.count }}</span>
+            </a>
+          </li>
+        } @empty {
+          <li class="none">Nobody by that name</li>
+        }
+      </ul>
+      @if (isLong() && !query()) {
+        <button type="button" class="more" (click)="showsAll.set(!showsAll())">
+          {{ showsAll() ? 'Show fewer' : 'Show all ' + people().length }}
+        </button>
+      }
+    </section>
+  }
+
+  <section aria-labelledby="by-status">
+    <h2 id="by-status">By status</h2>
+    <ul>
+      @for (view of byStatus; track view.id) {
+        <li>
+          <a [routerLink]="['/prs', view.id]" routerLinkActive="active" ariaCurrentWhenActive="page">
+            <app-icon [name]="view.icon" /><span class="name">{{ view.title }}</span
+            >&ngsp;
+            @if (countIn(view.id); as count) {
+              <span class="count">{{ count }}</span>
+            }
+          </a>
+        </li>
+      }
+    </ul>
+  </section>
+</nav>
+
+<app-sync-panel />
+<a class="settings" routerLink="/settings" routerLinkActive="active" ariaCurrentWhenActive="page">
+  <app-icon name="settings" /><span class="name">Settings</span>
+</a>
