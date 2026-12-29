@@ -1,0 +1,29 @@
+[package]
+name = "prflow"
+version = "0.1.0"
+description = "PRFlow: a local-first desktop tracker for GitHub pull requests"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+# `rlib` only. Tauri's template also asks for `cdylib` and `staticlib`, which
+# exist for mobile builds and overflow the GNU linker's export table.
+[lib]
+name = "prflow_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+# Line numbers in our own backtraces, nothing for dependencies: keeps links fast.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+strip = true
