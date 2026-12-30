@@ -1,6 +1,6 @@
 # Changes
 
-## Not released yet
+## 0.5.0
 
 - PRFlow tells you when others open a pull request. Windows shows a notification, and PRFlow flashes in the taskbar. Click the notification to open the pull request on GitHub. If several are new at once, one notification tells about all of them. To do without this, switch it off in the settings, under **Notifications**.
 - The long list of repositories in the settings is folded. Each organization has a box of its own, with a small card for each repository. A closed box shows only what you follow, and first of all what could not be synced. Click its header to see the rest. The search looks into closed boxes too. With 12 repositories or fewer, all boxes start open.
