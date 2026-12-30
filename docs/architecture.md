@@ -4,17 +4,15 @@ PRFlow is one Windows program: an Angular window, a small widget that takes its 
 
 ```mermaid
 flowchart TD
-    window["Main window (Angular)<br>src/app"]
-    widget["Widget (Angular)<br>src/app/widget"]
+    windows["Main window and widget (Angular)<br>src/app"]
     commands["commands<br>checks what comes in"]
     application["application<br>connecting, syncing, when to sync"]
     domain["domain<br>the rules, without any I/O"]
     github["infrastructure/github"]
     persistence["infrastructure/persistence"]
     credentials["infrastructure/credentials"]
-    window -- "23 commands" --> commands
-    widget -- "10 commands" --> commands
-    application -- "event sync-status" --> window & widget
+    windows -- "26 commands" --> commands
+    application -- "event sync-status" --> windows
     commands --> application
     application --> domain
     application --> github --> api[(api.github.com)]
