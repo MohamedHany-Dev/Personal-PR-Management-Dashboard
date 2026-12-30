@@ -12,6 +12,7 @@ import {
   Settings,
   SyncStatus,
   TokenPage,
+  WidgetView,
 } from '../models';
 
 /** Everything the window can ask the Rust side to do. Rejected promises carry an AppError. */
@@ -50,6 +51,14 @@ export abstract class Backend {
 
   abstract settings(): Promise<Settings>;
   abstract updateSettings(settings: Settings): Promise<void>;
+
+  /** From the widget back to PRFlow: to one of its lists, or null for the page it was on. */
+  abstract openMainWindow(view: WidgetView | null): Promise<void>;
+  abstract closeWidget(): Promise<void>;
+  /** From here on the widget follows the mouse, until its button is released. */
+  abstract dragWidget(): Promise<void>;
+  /** Calls back when a number in the widget was clicked, for as long as the app runs. */
+  abstract onOpenView(listener: (view: WidgetView) => void): Promise<void>;
 }
 
 /** Rust sends AppError objects. Anything else is a bug, and still needs a message. */

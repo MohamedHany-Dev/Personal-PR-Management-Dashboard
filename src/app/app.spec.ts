@@ -19,6 +19,14 @@ describe('the window', () => {
     expect(app.navigation).toBeNull();
   });
 
+  it('goes to the list whose number was clicked in the widget', async () => {
+    const app = await AppDriver.open('/settings', synced);
+    app.backend.openView('my-turn');
+    await app.settle();
+    expect(app.path).toBe('/prs/my-turn');
+    expect(app.heading).toBe('Waiting for me');
+  });
+
   it('shows what went wrong until it is dismissed', async () => {
     const app = await AppDriver.open('/prs/all', synced);
     app.backend.failNextWith = { kind: 'internal', message: 'The browser could not be opened.', retryAt: null };

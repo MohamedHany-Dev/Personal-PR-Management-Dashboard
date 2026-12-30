@@ -79,6 +79,11 @@ export class SettingsPage {
     void this.store.update({ theme });
   }
 
+  protected async setWidget(box: HTMLInputElement) {
+    await this.store.update({ showWidget: box.checked });
+    box.checked = this.settings().showWidget; // saving may have failed
+  }
+
   protected setStaleAfter(field: HTMLInputElement) {
     const days = field.valueAsNumber;
     if (Number.isInteger(days) && days >= 1 && days <= 90) {

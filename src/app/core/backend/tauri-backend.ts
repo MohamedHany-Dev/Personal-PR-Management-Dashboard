@@ -14,6 +14,7 @@ import {
   Settings,
   SyncStatus,
   TokenPage,
+  WidgetView,
 } from '../models';
 import { Backend } from './backend';
 
@@ -52,4 +53,11 @@ export class TauriBackend extends Backend {
 
   settings = () => invoke<Settings>('get_settings');
   updateSettings = (settings: Settings) => invoke<void>('update_settings', { settings });
+
+  openMainWindow = (view: WidgetView | null) => invoke<void>('open_main_window', { view });
+  closeWidget = () => invoke<void>('close_widget');
+  dragWidget = () => invoke<void>('drag_widget');
+  onOpenView = async (listener: (view: WidgetView) => void) => {
+    await listen<WidgetView>('open-view', (event) => listener(event.payload));
+  };
 }

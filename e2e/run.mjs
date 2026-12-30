@@ -4,6 +4,7 @@
 //   npm run e2e           runs this file; add a folder to keep pictures: npm run e2e -- pictures
 //
 // It uses a throw-away data folder and its own credential, so it never touches your PRFlow or your token.
+// For the widget it takes the real mouse, three times for less than a second. If you use the mouse as well, it stops.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
@@ -19,8 +20,9 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { openDesktop } from './desktop.mjs';
 import { hoursAgo, label, pullRequest, repository, startGitHub } from './mock-github.mjs';
-import { startPRFlow, until } from './window.mjs';
+import { pause, startPRFlow, until } from './window.mjs';
 
 const EXE = resolve(import.meta.dirname, '../src-tauri/target/debug/prflow.exe');
 const CREDENTIAL = 'PRFlow-end-to-end-test';
@@ -34,6 +36,7 @@ if (pictures) mkdirSync(pictures, { recursive: true });
 
 const data = mkdtempSync(join(tmpdir(), 'prflow-e2e-'));
 const github = await startGitHub();
+const desktop = openDesktop();
 const start = (folder = data) =>
   startPRFlow(EXE, { PRFLOW_DATA_DIR: folder, PRFLOW_CREDENTIAL: CREDENTIAL, PRFLOW_GITHUB_API_URL: github.url });
 
@@ -258,7 +261,7 @@ try {
     github.requests.length = 0;
     await prflow.click('Sync now');
     await prflow.see('GitHub no longer accepts your token.');
-    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await pause(3000);
     assert.equal(github.requests.length, 1);
   });
 
@@ -271,6 +274,139 @@ try {
     await prflow.see('Connected as Mona Lisa');
     await prflow.notSee('GitHub no longer accepts');
     await prflow.see('Updated just now');
+  });
+
+  await step('keeps every page inside the window, even the smallest', async () => {
+    await prflow.resize(960, 600);
+    for (const page of ['Dashboard', 'All open', 'Settings']) {
+      await prflow.click(page, 'app-sidebar');
+      assert.ok(await prflow.ask('document.documentElement.scrollHeight <= innerHeight'), page);
+    }
+    await prflow.resize();
+  });
+
+  const MAIN = 'PRFlow';
+  const WIDGET = 'PRFlow widget';
+  const look = (title) => desktop.look(prflow.process, title);
+  const command = (name) => desktop.command(prflow.process, MAIN, name);
+  const minimize = async () => {
+    await command('minimize');
+    await until('the widget', async () => (await look(WIDGET))?.isVisible ?? 'none');
+    return prflow.widget();
+  };
+  const restore = async () => {
+    await command('restore');
+    await until('PRFlow without its widget', async () => {
+      const [main, widget] = [await look(MAIN), await look(WIDGET)];
+      return (!main.isMinimized && widget === null) || { main, widget };
+    });
+  };
+  /** Presses the real mouse on something in the widget, and pulls it as far. */
+  const useMouse = async (widget, name, distance) => {
+    const scale = await widget.ask('devicePixelRatio');
+    const { x, y } = await widget.find(name);
+    await desktop.mouse(prflow.process, WIDGET, { x: x * scale, y: y * scale }, distance);
+  };
+  const placeOfWidget = async () => {
+    const { x, y } = await look(WIDGET);
+    return { x, y };
+  };
+  let place;
+
+  await step('shows the numbers in a widget while it is minimized, on top but out of the way', async () => {
+    const widget = await minimize();
+    await widget.see('2 for you 5 open 2 to review');
+    const { x, y, width, height, isOnTop, isInFront } = await look(WIDGET);
+    assert.ok(isOnTop, 'above the program that is being used');
+    assert.ok(!isInFront, 'which keeps the keyboard');
+    const { right, bottom, scale } = await widget.ask(
+      `({ right: screen.availLeft + screen.availWidth, bottom: screen.availTop + screen.availHeight, scale: devicePixelRatio })`,
+    );
+    assert.deepEqual(
+      [right - (x + width) / scale, bottom - (y + height) / scale].map(Math.round),
+      [16, 16],
+      'in the corner of the screen',
+    );
+    assert.deepEqual(widget.problems, []);
+    if (pictures) await widget.picture(join(pictures, 'widget.png'));
+  });
+
+  await step('counts again while it stays minimized, and says when it cannot', async () => {
+    const widget = await prflow.widget();
+    const sync = () => prflow.ask(`document.querySelector('app-sync-panel button').click()`);
+    github.pullRequests.push(pullRequest(104, api, 10, 'Log slow queries', { author: 'tomasz', requested: ['mona'] }));
+    await sync();
+    await widget.see('3 for you 6 open 3 to review');
+    github.pullRequests.pop();
+    github.isDown = true;
+    await sync();
+    await widget.see('PRFlow could not reach GitHub. 3 for you');
+    github.isDown = false;
+    await sync();
+    await widget.see('PRFlow 2 for you 5 open 2 to review');
+  });
+
+  await step('moves it with the mouse, also when that is on a number', async () => {
+    const before = await placeOfWidget();
+    await useMouse(await prflow.widget(), '5 open', [-300, -200]);
+    place = await placeOfWidget();
+    const missing = Math.hypot(before.x - 300 - place.x, before.y - 200 - place.y);
+    assert.ok(missing < 12, `it follows from the first pixels on, but ${missing} are missing`);
+    assert.ok(!(await look(WIDGET)).isInFront, 'the keyboard is still elsewhere');
+    assert.ok((await look(MAIN)).isMinimized, 'the number was not clicked');
+  });
+
+  await step('goes from a number to its list, in front of everything else', async () => {
+    await useMouse(await prflow.widget(), '2 for you');
+    await until('PRFlow in front', async () => (await look(MAIN)).isInFront);
+    await until('no widget', async () => (await look(WIDGET)) === null);
+    assert.equal(await prflow.ask('location.pathname'), '/prs/my-turn');
+  });
+
+  await step('leaves the widget closed until PRFlow was open again, and finds its place', async () => {
+    const widget = await minimize();
+    assert.deepEqual(await placeOfWidget(), place);
+    await useMouse(widget, 'Close');
+    await pause(700);
+    assert.equal(await look(WIDGET), null);
+    assert.ok((await look(MAIN)).isMinimized);
+    await restore();
+    await minimize();
+  });
+
+  await step('has its widget as well when it comes back only for an instant', async () => {
+    await command('restore');
+    await command('minimize');
+    await pause(700);
+    await until('the widget', async () => (await look(WIDGET))?.isVisible ?? 'none');
+    await restore();
+  });
+
+  await step('does without the widget when it is switched off', async () => {
+    const box = 'Show a widget with your numbers while PRFlow is minimized';
+    await prflow.click('Settings');
+    await prflow.click(box, 'main');
+    await command('minimize');
+    await pause(700);
+    assert.ok((await look(MAIN)).isMinimized);
+    assert.equal(await look(WIDGET), null);
+    await restore();
+    await prflow.click(box, 'main');
+  });
+
+  await step('ends together with its widget, and puts it back in its place after a restart', async () => {
+    assert.deepEqual(prflow.problems, []);
+    await minimize();
+    await command('close');
+    const { code, after } = await prflow.ended();
+    assert.equal(code, 0);
+    assert.ok(after < 3000, `it took ${after} ms`);
+    prflow = await start();
+    console.log(`      closed after ${after} ms, next start: ready after ${prflow.readyAfter} ms`);
+    await minimize();
+    assert.deepEqual(await placeOfWidget(), place);
+    await restore();
+    await prflow.click('Settings');
   });
 
   await step('connects in the settings as well, and lists what the account can see by now', async () => {
@@ -400,6 +536,7 @@ try {
   process.exitCode = 1;
 } finally {
   prflow?.kill();
+  desktop.close();
   github.close();
   if (storedCredentials().includes(CREDENTIAL)) {
     execFileSync('cmdkey', [`/delete:github-token.${CREDENTIAL}`], { stdio: 'ignore' });

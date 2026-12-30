@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 
 const PATIENCE = 15_000;
 
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function freePort() {
   const server = createServer();
@@ -40,21 +40,53 @@ export async function startPRFlow(exe, environment) {
   app.stderr.on('data', (data) => output.push(data));
   const exited = new Promise((resolve) => app.on('exit', (code) => resolve(code)));
 
+  const main = await openPage(port, false, 60_000).catch((error) => {
+    app.kill();
+    throw error;
+  });
+  return {
+    ...main,
+    readyAfter: Date.now() - started,
+    process: app.pid,
+    output: () => Buffer.concat(output).toString(),
+    /** The page in the small window that is there while PRFlow is minimized. */
+    widget: () => openPage(port, true),
+
+    /** Waits for the end after the window was told to close. Resolves to the exit code and how long it took. */
+    async ended() {
+      const asked = Date.now();
+      let patience;
+      const tooLong = new Promise((resolve) => (patience = setTimeout(resolve, 10_000, 'still running')));
+      const code = await Promise.race([exited, tooLong]);
+      clearTimeout(patience); // or the test itself would wait for it at its end
+      if (code === 'still running') app.kill();
+      return { code, after: Date.now() - asked };
+    },
+    /** Closes the window like its close button does. */
+    close() {
+      execFileSync('taskkill', ['/PID', String(app.pid)], { stdio: 'ignore' });
+      return this.ended();
+    },
+    kill: () => app.kill(),
+  };
+}
+
+async function openPage(port, isWidget, patience) {
   let target;
   await until(
-    'the window',
+    isWidget ? 'the widget' : 'the window',
     async () => {
       const targets = await fetch(`http://127.0.0.1:${port}/json`)
         .then((r) => r.json())
         .catch(() => []);
-      target = targets.find(({ type, url }) => type === 'page' && url.startsWith('http://tauri.localhost'));
+      target = targets.find(
+        ({ type, url }) =>
+          type === 'page' && url.startsWith('http://tauri.localhost') && url.endsWith('/widget') === isWidget,
+      );
       return target !== undefined;
     },
-    60_000,
-  ).catch((error) => {
-    app.kill();
-    throw error;
-  });
+    patience,
+  );
 
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve) => (socket.onopen = resolve));
@@ -87,14 +119,11 @@ export async function startPRFlow(exe, environment) {
     return result.value;
   };
   await until('the page', () => ask(`document.querySelector('h1') !== null`));
-  const readyAfter = Date.now() - started;
   await ask(`window.__e2e = (${inPage})(); true`);
 
   const window = {
-    readyAfter,
     problems,
     ask,
-    output: () => Buffer.concat(output).toString(),
 
     /** What a person can read in the window. */
     text: () => ask('__e2e.text()'),
@@ -109,13 +138,17 @@ export async function startPRFlow(exe, environment) {
         return !text.includes(words) || text;
       }),
 
-    /** Clicks the middle of a control with this name. Fails if something else covers it. */
-    async click(name, within = 'body') {
+    /** The middle of a control with this name. Fails if something else covers it. */
+    async find(name, within = 'body') {
       let spot;
       await until(`"${name}" to click`, async () => {
         spot = await ask(`__e2e.find(${JSON.stringify(name)}, ${JSON.stringify(within)})`);
         return spot.x !== undefined || spot;
       });
+      return spot;
+    },
+    async click(name, within) {
+      const spot = await window.find(name, within);
       const at = { x: spot.x, y: spot.y, button: 'left', clickCount: 1 };
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y });
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
@@ -143,20 +176,16 @@ export async function startPRFlow(exe, environment) {
       await pause(60);
     },
 
+    /** Lays the page out as in a window of this size. Without a size, as in its own again. */
+    resize: (width, height) =>
+      width
+        ? send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false })
+        : send('Emulation.clearDeviceMetricsOverride'),
+
     async picture(file) {
       const { data } = await send('Page.captureScreenshot');
       writeFileSync(file, Buffer.from(data, 'base64'));
     },
-
-    /** Closes the window like its close button does. Resolves to the exit code and how long it took. */
-    async close() {
-      const asked = Date.now();
-      execFileSync('taskkill', ['/PID', String(app.pid)], { stdio: 'ignore' });
-      const code = await Promise.race([exited, pause(10_000).then(() => 'still running')]);
-      if (code === 'still running') app.kill();
-      return { code, after: Date.now() - asked };
-    },
-    kill: () => app.kill(),
   };
   return window;
 }

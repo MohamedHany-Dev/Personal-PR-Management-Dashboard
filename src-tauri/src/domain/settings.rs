@@ -14,6 +14,8 @@ pub struct Settings {
     /// Days without activity after which a pull request counts as stale.
     pub stale_after_days: u32,
     pub theme: Theme,
+    /// The small window with the numbers, while PRFlow is minimized.
+    pub show_widget: bool,
 }
 
 impl Settings {
@@ -38,6 +40,7 @@ mod tests {
             sync_interval_minutes,
             stale_after_days,
             theme: Theme::System,
+            show_widget: true,
         }
         .checked()
     }

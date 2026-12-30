@@ -96,15 +96,21 @@
 
   <section aria-labelledby="appearance">
     <h2 id="appearance">Appearance</h2>
-    <fieldset class="row">
-      <legend class="visually-hidden">Theme</legend>
-      @for (theme of themes; track theme.id) {
-        <label class="theme">
-          <input type="radio" name="theme" [checked]="theme.id === settings().theme" (change)="setTheme(theme.id)" />
-          {{ theme.name }}
-        </label>
-      }
-    </fieldset>
+    <div>
+      <fieldset class="row">
+        <legend class="visually-hidden">Theme</legend>
+        @for (theme of themes; track theme.id) {
+          <label class="choice">
+            <input type="radio" name="theme" [checked]="theme.id === settings().theme" (change)="setTheme(theme.id)" />
+            {{ theme.name }}
+          </label>
+        }
+      </fieldset>
+      <label class="choice widget">
+        <input #widget type="checkbox" [checked]="settings().showWidget" (change)="setWidget(widget)" />
+        Show a widget with your numbers while PRFlow is minimized
+      </label>
+    </div>
   </section>
 
   <p class="faint about">PRFlow {{ version }}</p>

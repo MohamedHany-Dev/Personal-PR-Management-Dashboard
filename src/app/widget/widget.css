@@ -1,0 +1,119 @@
+:host {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100vh;
+  border: 1px solid var(--line); /* Windows 11 draws its own line over this one */
+  background: var(--surface);
+  cursor: default;
+  user-select: none;
+}
+
+header {
+  position: relative; /* for the hidden title */
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 12px;
+  background: var(--canvas);
+}
+
+h1 {
+  font: 600 0.75rem/1.5 var(--font);
+  letter-spacing: 0;
+  color: var(--ink-soft);
+}
+
+.icon-button {
+  width: 24px;
+  height: 24px;
+  --icon-size: 14px;
+}
+
+.actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.plain {
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+}
+
+.plain:hover {
+  background: var(--surface-hover);
+}
+
+button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The widget shows no tooltips, because it never has the focus. So it has to say what is wrong. */
+.problem {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 24px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  --icon-size: 14px;
+}
+
+.problem app-icon {
+  color: var(--pending);
+}
+
+.problem span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+ul {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+li + li {
+  border-left: 1px solid var(--line);
+}
+
+li button,
+.unknown {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 4px;
+}
+
+li strong {
+  color: var(--ink);
+  font: 600 1.5rem/1.2 var(--font-display);
+}
+
+.my-turn.some strong {
+  color: var(--pending);
+}
+
+.unknown {
+  padding: 0 10px;
+  text-align: center;
+}
+
+.unknown strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.unknown span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}

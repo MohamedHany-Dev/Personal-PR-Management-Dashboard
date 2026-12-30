@@ -1,10 +1,11 @@
 # How PRFlow is built
 
-PRFlow is one Windows program: an Angular window and a Rust core. There is no server, and nothing listens on a port.
+PRFlow is one Windows program: an Angular window, a small widget that takes its place while it is minimized, and a Rust core. There is no server, and nothing listens on a port.
 
 ```mermaid
 flowchart TD
-    window["Window (Angular)<br>src/app"]
+    window["Main window (Angular)<br>src/app"]
+    widget["Widget (Angular)<br>src/app/widget"]
     commands["commands<br>checks what comes in"]
     application["application<br>connecting, syncing, when to sync"]
     domain["domain<br>the rules, without any I/O"]
@@ -12,7 +13,8 @@ flowchart TD
     persistence["infrastructure/persistence"]
     credentials["infrastructure/credentials"]
     window -- "23 commands" --> commands
-    application -- "event sync-status" --> window
+    widget -- "10 commands" --> commands
+    application -- "event sync-status" --> window & widget
     commands --> application
     application --> domain
     application --> github --> api[(api.github.com)]
@@ -20,7 +22,7 @@ flowchart TD
     application --> credentials --> manager[(Windows Credential Manager)]
 ```
 
-Everything below the window is in `src-tauri/src`.
+Everything below the windows is in `src-tauri/src`.
 
 ## Who owns what
 
@@ -39,7 +41,16 @@ One background task in `application/scheduler.rs` decides when to sync and also 
 3. **Read the reviews** of pull requests that changed since their reviews were last read, six at a time.
 4. **Save in batches of 60**, each pull request together with its reviews. Only when all are in does PRFlow close what is gone and note the repository as synced. A sync that is cut short keeps what it had and loses nothing.
 
-The window hears about every step through the event `sync-status` and then reads its lists again.
+The windows hear about every step through the event `sync-status` and then read their lists again.
+
+## The widget
+
+`window.rs` opens it when the main window is minimized, and removes it when that comes back or closes. It is built anew each time, so nothing of it runs while PRFlow is open.
+
+- **Its page** is the same bundle as the main window's. `main.ts` starts it at the path `/widget`, without a router and pages. It counts with the same rules as the lists, `PrOverview`, so the numbers always agree.
+- **A click on a number** calls `open_main_window` with the name of a list. Rust passes it to the main window as the event `open-view`, and brings that window to the front.
+- **Dragging** starts after four pixels, also on a number. From there on, Windows moves the widget. Once it rests, PRFlow saves its place.
+- **The rules for its place** are in `domain/placement.rs`: where you left it, but never outside a screen. The first time, that is the bottom right corner of the screen PRFlow is on.
 
 ## When something goes wrong
 
@@ -58,14 +69,14 @@ None of these removes data that was synced before.
 ## Security
 
 - **The token** goes from the window to Rust once, through `connect_github`. No command returns it. It is stored in Windows Credential Manager, sent only to `https://api.github.com`, and hidden from debug output by its type, `SecretString`.
-- **The window** may call the 23 commands in `capabilities/main.json` and listen to events. It has no access to files, programs or the network.
-- **Input** is checked again in Rust, whatever the window sends.
+- **The windows** may call the commands in their own file in `capabilities` and listen to events. For the main window these are 23. For the widget they are 10, and none of them changes your data. Neither window has access to files, programs or the network.
+- **Input** is checked again in Rust, whatever a window sends.
 - **Links** open in the browser only when they start with `https://github.com/`.
 - **The content policy** in `tauri.conf.json` allows only PRFlow's own scripts and styles.
 
 Development builds accept three environment variables for the end-to-end test, `PRFLOW_GITHUB_API_URL`, `PRFLOW_DATA_DIR` and `PRFLOW_CREDENTIAL`. Release builds ignore them.
 
-## The window
+## The windows
 
 | Folder in `src/app` | What is in it                                                                        |
 | ------------------- | ------------------------------------------------------------------------------------ |
@@ -73,6 +84,7 @@ Development builds accept three environment variables for the end-to-end test, `
 | `core/stores`       | One store per kind of data. A change shows at once and is taken back if saving fails |
 | `features`          | The pages: dashboard, pull requests, settings                                        |
 | `shell`             | The sidebar, the sync panel and messages                                             |
+| `widget`            | The widget                                                                           |
 | `shared`            | Small parts used in several places                                                   |
 
 Everything you add yourself is on a paper-coloured surface, so you can always tell it from GitHub's data.
@@ -82,12 +94,17 @@ Everything you add yourself is on a paper-coloured surface, so you can always te
 | What                                                                 | Where                 |
 | -------------------------------------------------------------------- | --------------------- |
 | Rules, sync, storage and the GitHub client, against a made-up GitHub | next to the Rust code |
-| The window, used by what is written on it, on a stand-in for Rust    | `*.spec.ts`           |
-| The real program with its database and Credential Manager            | `e2e/run.mjs`         |
+| The windows, used by what is written on them, on a stand-in for Rust | `*.spec.ts`           |
+| The real program with its database, Credential Manager and windows   | `e2e/run.mjs`         |
+
+The last one minimizes PRFlow and moves its widget with the real mouse, through `e2e/desktop.ps1`. It uses its own data folder and credential, so it never touches an installed PRFlow.
 
 ## Worth knowing before you change something
 
 - **Styles need a nonce.** Tauri adds one to the content policy, and `index.html` hands it to Angular as `ngCspNonce`. Without it the window refuses every component's styles.
-- **A new command** has to be named in three places: `lib.rs`, `build.rs` and `capabilities/main.json`.
+- **A new command** has to be named in three places: `lib.rs`, `build.rs`, and the file in `capabilities` of the window that calls it. A test compares them.
+- **Never build a window while handling an event.** On Windows, that call does not return. `window.rs` does it in a task of its own.
+- **The widget never takes the focus**, so it does not interrupt your typing elsewhere. Windows shows no tooltips in such a window. Whatever it has to say must be written on it.
+- **The widget has no `shadow`** in `tauri.conf.json`, because that leaves a white band along its edge. Windows 11 rounds its corners because `window.rs` asks for it.
 - **`build.rs` works around two limits of the GNU tools**: they cannot take a path with spaces, and they add a second Windows manifest.
 - **The name of the credential** is also in `installer-hooks.nsh`, which deletes it on uninstalling. A test compares the two.

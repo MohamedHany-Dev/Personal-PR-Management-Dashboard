@@ -13,6 +13,7 @@ use crate::domain::error::{AppError, Result};
 const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0001_initial.sql"),
     include_str!("../../../migrations/0002_github_labels.sql"),
+    include_str!("../../../migrations/0003_widget.sql"),
 ];
 
 pub struct Database {
@@ -106,6 +107,8 @@ fn back_up(connection: &Connection, target: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::domain::error::ErrorKind;
+    use crate::domain::settings::Theme;
+    use crate::infrastructure::persistence::settings;
 
     const FIRST: &[&str] = &[MIGRATIONS[0]];
     const ADD_COLUMN: &str = "ALTER TABLE local_labels ADD COLUMN position INTEGER NOT NULL DEFAULT 0;";
@@ -251,6 +254,29 @@ mod tests {
         );
         assert_eq!(number(&after, "SELECT count(*) FROM github_labels"), 0);
         assert!(folder.path().join("prflow.v1.bak.db").exists());
+    }
+
+    #[test]
+    fn settings_from_before_the_widget_are_kept_and_it_is_switched_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("prflow.db");
+        let before = Database::open_with(&path, &MIGRATIONS[..2]).unwrap();
+        before
+            .with(|c| {
+                c.execute_batch("UPDATE app_settings SET sync_interval_minutes = 30, theme = 'dark'")?;
+                Ok(())
+            })
+            .unwrap();
+        drop(before);
+
+        let after = Database::open(&path).unwrap();
+        let (settings, place) = after
+            .with(|c| Ok((settings::load(c)?, settings::widget_place(c)?)))
+            .unwrap();
+        assert_eq!((settings.sync_interval_minutes, settings.theme), (30, Theme::Dark));
+        assert!(settings.show_widget);
+        assert_eq!(place, None, "nobody has moved it yet");
+        assert!(folder.path().join("prflow.v2.bak.db").exists());
     }
 
     #[test]

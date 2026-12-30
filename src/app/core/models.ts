@@ -8,6 +8,9 @@ export const LABEL_COLORS = ['blue', 'orange', 'green', 'purple', 'yellow', 'tea
 export type LabelColor = (typeof LABEL_COLORS)[number];
 export type Theme = 'system' | 'light' | 'dark';
 
+/** The lists whose length the widget shows. */
+export type WidgetView = 'my-turn' | 'all' | 'review';
+
 export interface Reviewer {
   login: string;
   kind: 'user' | 'team';
@@ -165,4 +168,6 @@ export interface Settings {
   syncIntervalMinutes: number;
   staleAfterDays: number;
   theme: Theme;
+  /** Whether a small window with the numbers appears while PRFlow is minimized. */
+  showWidget: boolean;
 }

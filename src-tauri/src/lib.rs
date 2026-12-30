@@ -2,28 +2,24 @@ mod application;
 mod commands;
 mod domain;
 mod infrastructure;
+mod window;
 
 #[cfg(test)]
 mod test_support;
 
-use std::error::Error;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tauri::async_runtime::{self, JoinHandle};
-use tauri::webview::PageLoadEvent;
-use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 use application::context::AppContext;
 use application::scheduler::Scheduler;
-use commands::settings::window_theme;
 use commands::{AppState, Services};
 use domain::error::{AppError, Result};
-use domain::settings::Theme;
 use infrastructure::credentials::WindowsTokenStore;
 use infrastructure::github::{GITHUB_API, GitHubClient};
 use infrastructure::persistence::database::Database;
-use infrastructure::persistence::settings;
 
 /// Development builds keep their own token and data, next to those of an installed PRFlow.
 const TOKEN_SERVICE: &str = if cfg!(debug_assertions) {
@@ -35,7 +31,9 @@ const TOKEN_SERVICE: &str = if cfg!(debug_assertions) {
 pub fn run() {
     let mut builder = tauri::Builder::default();
     if !cfg!(debug_assertions) {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| bring_to_front(app)));
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            window::bring_to_front(app)
+        }));
     }
 
     builder
@@ -63,14 +61,18 @@ pub fn run() {
             commands::sync::sync_now,
             commands::settings::get_settings,
             commands::settings::update_settings,
+            commands::widget::open_main_window,
+            commands::widget::close_widget,
+            commands::widget::drag_widget,
         ])
+        .on_window_event(window::on_event)
         .setup(|app| {
             let services = open_services(app.handle());
             if let Ok(services) = &services {
                 app.manage(SyncTask::start(services.scheduler.clone()));
             }
             app.manage(AppState(services));
-            open_window(app)
+            window::open_main(app.handle())
         })
         .build(tauri::generate_context!())
         .expect("PRFlow could not start")
@@ -142,34 +144,5 @@ fn development_override(name: &str) -> Option<String> {
         std::env::var(name).ok()
     } else {
         None
-    }
-}
-
-/// Shown once the page has loaded, so it does not flash white first.
-fn open_window(app: &App) -> Result<(), Box<dyn Error>> {
-    let state = app.state::<AppState>();
-    let settings = state
-        .0
-        .as_ref()
-        .ok()
-        .and_then(|services| services.ctx.db.with(|c| settings::load(c)).ok());
-    let theme = settings.map_or(Theme::System, |settings| settings.theme);
-    WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?
-        .theme(window_theme(theme))
-        .data_directory(data_folder(app.handle())?.join("webview"))
-        .on_page_load(|window, page| {
-            if page.event() == PageLoadEvent::Finished {
-                let _ = window.show();
-            }
-        })
-        .build()?;
-    Ok(())
-}
-
-fn bring_to_front(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
     }
 }

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.3.0
+
+- While PRFlow is minimized, a small widget stays on top of your other windows. It shows how many pull requests wait for you, how many are open, and how many still need a review. A click on a number opens that list.
+- You can drag the widget anywhere, and it remembers its place. The ✕ closes it until the next time you minimize PRFlow. To do without it, switch it off in the settings.
+- Fixed: on the settings page, the whole window could be scrolled a little, sidebar included.
+
+The first start after the update changes the database, and saves a copy first: `prflow.v2.bak.db`. Earlier versions cannot open it any more after that.
+
 ## 0.2.0
 
 - Shows the labels that pull requests have on GitHub, in every list and in the details. PRFlow only reads them. Your own labels stay apart, on this PC.

@@ -21,12 +21,31 @@
         "minHeight": 600,
         "center": true,
         "visible": false
+      },
+      {
+        "label": "widget",
+        "create": false,
+        "url": "widget",
+        "title": "PRFlow widget",
+        "width": 264,
+        "height": 96,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "focusable": false,
+        "visible": false
       }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data:; style-src 'self'; connect-src 'self' ipc: http://ipc.localhost",
       "capabilities": [
-        "main"
+        "main",
+        "widget"
       ]
     }
   },

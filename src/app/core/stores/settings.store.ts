@@ -9,7 +9,12 @@ export class SettingsStore {
   private readonly backend = inject(Backend);
   private readonly notices = inject(NoticeStore);
 
-  private readonly current = signal<Settings>({ syncIntervalMinutes: 10, staleAfterDays: 7, theme: 'system' });
+  private readonly current = signal<Settings>({
+    syncIntervalMinutes: 10,
+    staleAfterDays: 7,
+    theme: 'system',
+    showWidget: true,
+  });
   readonly settings = this.current.asReadonly();
 
   async load(): Promise<void> {

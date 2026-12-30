@@ -1,0 +1,40 @@
+<header>
+  <h1 [class.visually-hidden]="problem()">PRFlow</h1>
+  @if (problem(); as problem) {
+    <button type="button" class="plain problem" (click)="backend.openMainWindow(null)">
+      <app-icon name="warning" />
+      <span>{{ problem }}</span>
+    </button>
+  }
+  <div class="actions">
+    <button type="button" class="icon-button" aria-label="Open PRFlow" (click)="backend.openMainWindow(null)">
+      <app-icon name="expand" />
+    </button>
+    <button type="button" class="icon-button" aria-label="Close" (click)="backend.closeWidget()">
+      <app-icon name="close" />
+    </button>
+  </div>
+</header>
+@if (unknown(); as unknown) {
+  <button type="button" class="plain unknown" (click)="backend.openMainWindow(null)">
+    <strong>{{ unknown.title }}</strong>&ngsp;
+    <span>{{ unknown.text }}</span>
+  </button>
+} @else {
+  <ul>
+    @for (number of numbers(); track number.view) {
+      <li>
+        <button
+          type="button"
+          class="plain"
+          [class]="number.view"
+          [class.some]="number.amount > 0"
+          (click)="backend.openMainWindow(number.view)"
+        >
+          <strong>{{ number.amount }}</strong>&ngsp;
+          <span>{{ number.name }}</span>
+        </button>
+      </li>
+    }
+  </ul>
+}

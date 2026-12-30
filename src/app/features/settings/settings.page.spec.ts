@@ -389,7 +389,29 @@ describe('the other settings', () => {
     await app.choose(app.field<HTMLSelectElement>('Sync with GitHub'), '30');
     await app.click(app.field('Dark'));
     await app.choose(app.field('Stale after'), '14');
-    expect(app.backend.preferences).toEqual({ syncIntervalMinutes: 30, staleAfterDays: 14, theme: 'dark' });
+    expect(app.backend.preferences).toEqual({
+      syncIntervalMinutes: 30,
+      staleAfterDays: 14,
+      theme: 'dark',
+      showWidget: true,
+    });
+  });
+
+  it('can do without the widget', async () => {
+    const app = await AppDriver.open('/settings', connected);
+    const box = app.field('Show a widget with your numbers while PRFlow is minimized');
+    expect(box.checked).toBe(true);
+    await app.click(box);
+    expect(app.backend.preferences.showWidget).toBe(false);
+  });
+
+  it('keep the widget when a change cannot be saved', async () => {
+    const app = await AppDriver.open('/settings', connected);
+    const box = app.field('Show a widget with your numbers while PRFlow is minimized');
+    app.backend.failNextWith = { kind: 'storage', message: 'The disk is full.', retryAt: null };
+    await app.click(box);
+    expect(box.checked).toBe(true);
+    expect(text(app.window.querySelector('[role="alert"]')!)).toContain('The disk is full.');
   });
 
   it('refuse a number of days that makes no sense', async () => {

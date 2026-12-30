@@ -23,6 +23,7 @@ macro_rules! text_enum {
 pub mod activity;
 pub mod customization;
 pub mod error;
+pub mod placement;
 pub mod pull_request;
 pub mod repository;
 pub mod settings;

@@ -1,6 +1,7 @@
 import { Component, inject } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { Router, RouterOutlet } from '@angular/router';
 
+import { Backend } from './core/backend/backend';
 import { Startup } from './core/startup';
 import { Notices } from './shell/notices';
 import { Sidebar } from './shell/sidebar';
@@ -49,4 +50,9 @@ import { Sidebar } from './shell/sidebar';
 })
 export class App {
   protected readonly failure = inject(Startup).failure;
+
+  constructor() {
+    const router = inject(Router);
+    void inject(Backend).onOpenView((view) => void router.navigate(['/prs', view]));
+  }
 }

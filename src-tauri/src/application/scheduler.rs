@@ -353,6 +353,7 @@ mod tests {
             sync_interval_minutes,
             stale_after_days: 7,
             theme: Theme::System,
+            show_widget: true,
         };
         ctx.db.write(|c| settings::save(c, changed)).unwrap();
     }

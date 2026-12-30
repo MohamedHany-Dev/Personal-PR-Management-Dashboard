@@ -1,7 +1,7 @@
-//! What the window may ask for. A command checks its input and hands over to the layers below.
+//! What the windows may ask for. A command checks its input and hands over to the layers below.
 //!
 //! Adding one takes four steps: write it here, list it in `lib.rs` and `build.rs`,
-//! allow it in `capabilities/main.json`, and call it from `tauri-backend.ts`.
+//! allow it in `capabilities` for the window that needs it, and call it from `tauri-backend.ts`.
 
 pub mod connection;
 pub mod customizations;
@@ -10,6 +10,7 @@ pub mod pull_requests;
 pub mod repositories;
 pub mod settings;
 pub mod sync;
+pub mod widget;
 
 use std::sync::Arc;
 
@@ -71,9 +72,19 @@ mod tests {
         }
     }
 
-    /// The window calls exactly the commands its capability allows.
+    fn allowed(capability: &str) -> BTreeSet<String> {
+        let capability: serde_json::Value = serde_json::from_str(capability).unwrap();
+        capability["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|permission| permission.as_str().unwrap().strip_prefix("allow-").map(str::to_owned))
+            .collect()
+    }
+
+    /// Together the two windows call exactly the commands their capabilities allow.
     #[test]
-    fn capabilities_match_what_the_window_calls() {
+    fn capabilities_match_what_the_windows_call() {
         let called: BTreeSet<String> = include_str!("../../../src/app/core/backend/tauri-backend.ts")
             .split("invoke<")
             .skip(1)
@@ -84,14 +95,20 @@ mod tests {
                     .replace('_', "-")
             })
             .collect();
-        let capability: serde_json::Value = serde_json::from_str(include_str!("../../capabilities/main.json")).unwrap();
-        let allowed: BTreeSet<String> = capability["permissions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|permission| permission.as_str().unwrap().strip_prefix("allow-").map(str::to_owned))
-            .collect();
-        assert_eq!(called, allowed);
+        let mut allowed_in_all = allowed(include_str!("../../capabilities/main.json"));
+        allowed_in_all.extend(allowed(include_str!("../../capabilities/widget.json")));
+        assert_eq!(called, allowed_in_all);
         assert!(called.len() > 20, "the file was read");
+    }
+
+    #[test]
+    fn the_widget_reads_and_changes_nothing() {
+        let own = ["open-main-window", "close-widget", "drag-widget"];
+        let main = allowed(include_str!("../../capabilities/main.json"));
+        for command in allowed(include_str!("../../capabilities/widget.json")) {
+            let only_reads = command.starts_with("get-") || command.starts_with("list-");
+            assert!(only_reads || own.contains(&command.as_str()), "{command}");
+        }
+        assert!(own.iter().all(|command| !main.contains(*command)));
     }
 }

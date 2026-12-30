@@ -8,18 +8,29 @@ PRFlow is a Windows app that brings the open pull requests of all your GitHub re
 - **One list for everything**, sorted out by who it waits for: you, a reviewer or its author. It shows the labels from GitHub. You can search it and combine filters.
 - **Your own layer on top**: priority, labels of your own, notes, why something is blocked, and when to come back to it. A sync never changes any of it.
 - **Works offline.** What was synced stays readable, and your own part stays editable.
+- **Stays in sight.** Minimize PRFlow, and a small widget keeps your numbers on top of your other windows.
 
 ![Everything one person has open, from three repositories](docs/images/person.png)
+
+## The widget
+
+<img src="docs/images/widget.png" width="264" alt="The widget: 5 for you, 16 open, 9 to review" />
+
+It appears when you minimize PRFlow and goes when you open it again.
+
+- Drag it wherever you like, also by a number. It remembers its place.
+- Click a number to open that list in PRFlow.
+- The ✕ closes it until the next time you minimize PRFlow. To do without it, switch it off under **Appearance** in the settings.
 
 ## Install
 
 You need 64-bit Windows 11 or 10. PRFlow was tested on Windows 11.
 
-1. Run `PRFlow_0.2.0_x64-setup.exe`. It installs for your Windows account only, so it needs no administrator.
+1. Run `PRFlow_0.3.0_x64-setup.exe`. It installs for your Windows account only, so it needs no administrator.
 2. The installer is not signed, so Windows may warn about an unknown publisher. Choose **More info**, then **Run anyway**.
 3. Open PRFlow from the Start menu.
 
-To update, run the newer installer, and choose **Do not uninstall** when it asks. Your data stays as it is.
+To update, close PRFlow, run the newer installer, and choose **Do not uninstall** when it asks. Your data stays as it is.
 
 ## Connect GitHub
 
@@ -81,6 +92,8 @@ Run `npm install` once. After that:
 | `cargo test --lib` in `src-tauri`       | Tests the Rust side                                                                                      |
 | `npm run e2e:build`, then `npm run e2e` | Tests the real app from end to end, against a made-up GitHub                                             |
 | `npm run tauri build`                   | Builds the installer, in `src-tauri/target/release/bundle/nsis`                                          |
+
+The end-to-end test takes the mouse three times, for the widget. Leave it alone for the minute the test takes, or it stops.
 
 - [How PRFlow is built](docs/architecture.md)
 - [What it stores](docs/data-model.md)

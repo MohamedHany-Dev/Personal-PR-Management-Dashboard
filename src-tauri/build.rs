@@ -3,8 +3,8 @@ use std::{env, fs};
 
 use tauri_build::{AppManifest, Attributes, WindowsAttributes};
 
-/// Naming a command here makes Tauri refuse it to the window unless
-/// `capabilities/main.json` allows it.
+/// Naming a command here makes Tauri refuse it to a window unless
+/// that window's file in `capabilities` allows it.
 const COMMANDS: &[&str] = &[
     "get_connection",
     "connect_github",
@@ -29,6 +29,9 @@ const COMMANDS: &[&str] = &[
     "sync_now",
     "get_settings",
     "update_settings",
+    "open_main_window",
+    "close_widget",
+    "drag_widget",
 ];
 
 const WINDOWS_MANIFEST: &str = "windows-app.manifest";

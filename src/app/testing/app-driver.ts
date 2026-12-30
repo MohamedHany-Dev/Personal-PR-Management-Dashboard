@@ -8,6 +8,7 @@ import { Backend } from '../core/backend/backend';
 import { FakeBackend } from '../core/backend/fake-backend';
 import { Clock } from '../core/clock';
 import { Startup } from '../core/startup';
+import { Widget } from '../widget/widget';
 import { NOW } from './fixtures';
 
 type Name = string | RegExp;
@@ -16,7 +17,7 @@ type Name = string | RegExp;
 export class AppDriver {
   private constructor(
     readonly backend: FakeBackend,
-    private readonly fixture: ComponentFixture<App>,
+    private readonly fixture: ComponentFixture<App | Widget>,
   ) {}
 
   static async open(path: string, prepare: (backend: FakeBackend) => void = () => {}): Promise<AppDriver> {
@@ -33,6 +34,21 @@ export class AppDriver {
     await TestBed.inject(Startup).run();
     const driver = new AppDriver(backend, TestBed.createComponent(App));
     await TestBed.inject(Router).navigateByUrl(path);
+    await driver.settle();
+    return driver;
+  }
+
+  static async openWidget(prepare: (backend: FakeBackend) => void): Promise<AppDriver> {
+    const backend = new FakeBackend();
+    prepare(backend);
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: Backend, useValue: backend },
+        { provide: Clock, useValue: { now: signal(NOW) } },
+      ],
+    });
+    await TestBed.inject(Startup).run();
+    const driver = new AppDriver(backend, TestBed.createComponent(Widget));
     await driver.settle();
     return driver;
   }

@@ -14,6 +14,7 @@ import {
   Settings,
   SyncStatus,
   TokenPage,
+  WidgetView,
 } from '../models';
 import { Backend } from './backend';
 
@@ -35,7 +36,7 @@ export class FakeBackend extends Backend {
   organizationsLeftOut = 0;
   monitored: MonitoredRepository[] = [];
   labelList: Label[] = [];
-  preferences: Settings = { syncIntervalMinutes: 10, staleAfterDays: 7, theme: 'system' };
+  preferences: Settings = { syncIntervalMinutes: 10, staleAfterDays: 7, theme: 'system', showWidget: true };
   status: SyncStatus = {
     isRunning: false,
     done: 0,
@@ -49,10 +50,15 @@ export class FakeBackend extends Backend {
   syncRequests = 0;
   openedOnGitHub: number[] = [];
   openedTokenPages: TokenPage[] = [];
+  /** What was asked for in the widget: a list, or null for PRFlow as it was. */
+  openedFromWidget: (WidgetView | null)[] = [];
+  widgetClosings = 0;
+  widgetDrags = 0;
   /** Makes the next call that changes something fail with this error. */
   failNextWith: AppError | null = null;
 
   private listeners: ((status: SyncStatus) => void)[] = [];
+  private viewListeners: ((view: WidgetView) => void)[] = [];
   private readonly deselected = new Set<number>();
 
   async connection() {
@@ -177,6 +183,23 @@ export class FakeBackend extends Backend {
   async updateSettings(settings: Settings) {
     this.throwIfAsked();
     this.preferences = settings;
+  }
+
+  async openMainWindow(view: WidgetView | null) {
+    this.openedFromWidget.push(view);
+  }
+  async closeWidget() {
+    this.widgetClosings++;
+  }
+  async dragWidget() {
+    this.widgetDrags++;
+  }
+  async onOpenView(listener: (view: WidgetView) => void) {
+    this.viewListeners.push(listener);
+  }
+  /** Reports a click on a number in the widget, as the Rust side does. */
+  openView(view: WidgetView) {
+    this.viewListeners.forEach((listener) => listener(view));
   }
 
   private change(id: number, change: Partial<LocalData>) {

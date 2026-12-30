@@ -25,7 +25,7 @@ erDiagram
 | `pull_request_metadata`               | Priority, notes, blocked reason, follow-up                                                                             | You              |
 | `local_labels`, `pull_request_labels` | Your labels, and what they are on                                                                                      | You              |
 | `github_account`                      | Who is connected, and whether GitHub still accepts the token. One row                                                  | Connecting, sync |
-| `app_settings`                        | Sync interval, days until stale, theme. One row                                                                        | You              |
+| `app_settings`                        | Sync interval, days until stale, theme, whether the widget is shown, and where you left it. One row                    | You              |
 
 Pull requests and repositories have GitHub's own ids as keys, so a renamed repository keeps its data. Times are UTC, as text.
 
