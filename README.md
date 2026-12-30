@@ -9,7 +9,7 @@ PRFlow is a Windows app that brings the open pull requests of all your GitHub re
 - **The last 12 weeks at a glance**: what was opened, merged and closed per week, how long it took, and a weekly digest to copy. [How the numbers are counted](docs/data-model.md#what-the-dashboard-counts)
 - **Your own layer on top**: priority, labels of your own, notes, why something is blocked, and when to come back to it. A sync never changes any of it.
 - **Works offline.** What was synced stays readable, and your own part stays editable.
-- **Stays in sight.** Minimize PRFlow, and a small widget keeps your numbers on top of your other windows.
+- **Stays in sight.** Minimize PRFlow or switch to another window, and a small widget keeps your numbers on top of your other windows.
 - **Tells you about new ones.** When others open a pull request, Windows shows a notification and PRFlow flashes in the taskbar.
 
 ![Everything one person has open, from three repositories](docs/images/person.png)
@@ -18,11 +18,11 @@ PRFlow is a Windows app that brings the open pull requests of all your GitHub re
 
 <img src="docs/images/widget.png" width="264" alt="The widget: 5 for you, 16 open, 9 to review" />
 
-It appears when you minimize PRFlow and goes when you open it again.
+It appears when you minimize PRFlow or switch to another window, for example with `Alt` + `Tab`. It goes when you come back to PRFlow.
 
 - Drag it wherever you like, also by a number. It remembers its place.
 - Click a number to open that list in PRFlow.
-- The ✕ closes it until the next time you minimize PRFlow. To do without it, switch it off under **Appearance** in the settings.
+- The ✕ closes it until you have been back in PRFlow. To do without it, switch it off under **Appearance** in the settings.
 
 ## Notifications
 
@@ -105,7 +105,7 @@ Run `npm install` once. After that:
 | `npm run e2e:build`, then `npm run e2e` | Tests the real app from end to end, against a made-up GitHub                                             |
 | `npm run tauri build`                   | Builds the installer, in `src-tauri/target/release/bundle/nsis`                                          |
 
-The end-to-end test takes the mouse three times, for the widget. Leave it alone for the minute the test takes, or it stops. It also puts a few notifications into the notification center, and takes them back.
+The end-to-end test takes the mouse three times and presses `Alt` + `Tab` once, for the widget. Leave both alone for the minute the test takes, or it stops. It also puts a few notifications into the notification center, and takes them back.
 
 - [How PRFlow is built](docs/architecture.md)
 - [What it stores](docs/data-model.md)

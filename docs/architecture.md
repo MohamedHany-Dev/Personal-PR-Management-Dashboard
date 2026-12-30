@@ -1,6 +1,6 @@
 # How PRFlow is built
 
-PRFlow is one Windows program: an Angular window, a small widget that takes its place while it is minimized, and a Rust core. There is no server, and nothing listens on a port.
+PRFlow is one Windows program: an Angular window, a small widget that takes its place while it is minimized or behind another window, and a Rust core. There is no server, and nothing listens on a port.
 
 ```mermaid
 flowchart TD
@@ -47,7 +47,7 @@ The windows hear about every step through the event `sync-status` and then read 
 
 ## The widget
 
-`window.rs` opens it when the main window is minimized, and removes it when that comes back or closes. It is built anew each time, so nothing of it runs while PRFlow is open.
+`window.rs` opens it when the main window is minimized or another window has been in front for a quarter of a second. It removes it when the main window is in front again or closes. It is built anew each time, so nothing of it runs while you use PRFlow.
 
 - **Its page** is the same bundle as the main window's. `main.ts` starts it at the path `/widget`, without a router and pages. It counts with the same rules as the lists, `PrOverview`, so the numbers always agree.
 - **A click on a number** calls `open_main_window` with the name of a list. Rust passes it to the main window as the event `open-view`, and brings that window to the front.
@@ -117,7 +117,7 @@ Everything you add yourself is on a violet ground, so you can always tell it fro
 | The windows, used by what is written on them, on a stand-in for Rust | `*.spec.ts`           |
 | The real program with its database, Credential Manager and windows   | `e2e/run.mjs`         |
 
-The last one minimizes PRFlow, moves its widget with the real mouse, and reads its notifications from Windows, all through `e2e/desktop.ps1`. It uses its own data folder and credential, so it never touches an installed PRFlow.
+The last one minimizes PRFlow, presses Alt + Tab, moves its widget with the real mouse, and reads its notifications from Windows, all through `e2e/desktop.ps1`. It uses its own data folder and credential, so it never touches an installed PRFlow.
 
 ## Worth knowing before you change something
 
@@ -125,6 +125,7 @@ The last one minimizes PRFlow, moves its widget with the real mouse, and reads i
 - **A new command** has to be named in three places: `lib.rs`, `build.rs`, and the file in `capabilities` of the window that calls it. A test compares them.
 - **A development build shows no notifications on the screen**, only in the notification center. Windows shows them only for programs that have a shortcut in the start menu.
 - **Never build a window while handling an event.** On Windows, that call does not return. `window.rs` does it in a task of its own.
+- **Tauri does not know whether PRFlow is in front.** Its page has the focus, not its window, so `is_focused` says no all the time. `window.rs` takes Tauri's events as a hint and asks Windows.
 - **The widget never takes the focus**, so it does not interrupt your typing elsewhere. Windows shows no tooltips in such a window. Whatever it has to say must be written on it.
 - **The widget has no `shadow`** in `tauri.conf.json`, because that leaves a white band along its edge. Windows 11 rounds its corners because `window.rs` asks for it.
 - **`build.rs` works around two limits of the GNU tools**: they cannot take a path with spaces, and they add a second Windows manifest.

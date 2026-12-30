@@ -25,6 +25,10 @@ export function openDesktop() {
     look: (process, title) => ask(process, title),
     /** 'minimize', 'restore' or 'close', as the window's own buttons do it. */
     command: (process, title, name) => ask(process, title, { do: name }),
+    /** Presses Alt + Tab while the window is in front. */
+    switchAway: (process, title) => ask(process, title, { do: 'switch' }),
+    /** Puts the window in front of all others, as a click on its button in the taskbar does. */
+    bringToFront: (process, title) => ask(process, title, { do: 'front' }),
     /** Presses the real mouse at a place in the window and moves it. Without a distance, this is a click. */
     mouse: (process, title, { x, y }, [dx, dy] = [0, 0]) =>
       ask(process, title, { do: 'mouse', x: Math.round(x), y: Math.round(y), dx, dy }),

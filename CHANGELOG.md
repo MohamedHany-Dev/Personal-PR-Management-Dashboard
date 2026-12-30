@@ -1,5 +1,10 @@
 # Changes
 
+## Not released yet
+
+- The widget also appears when you switch to another window, for example with Alt + Tab. Until now, you had to minimize PRFlow. It goes when you come back.
+- In the settings, there is a little more space between an organization and its repositories.
+
 ## 0.5.0
 
 - PRFlow tells you when others open a pull request. Windows shows a notification, and PRFlow flashes in the taskbar. Click the notification to open the pull request on GitHub. If several are new at once, one notification tells about all of them. To do without this, switch it off in the settings, under **Notifications**.

@@ -49,7 +49,7 @@ export async function startPRFlow(exe, environment) {
     readyAfter: Date.now() - started,
     process: app.pid,
     output: () => Buffer.concat(output).toString(),
-    /** The page in the small window that is there while PRFlow is minimized. */
+    /** The page in the small window that is there while PRFlow is minimized or behind another window. */
     widget: () => openPage(port, true),
 
     /** Waits for the end after the window was told to close. Resolves to the exit code and how long it took. */

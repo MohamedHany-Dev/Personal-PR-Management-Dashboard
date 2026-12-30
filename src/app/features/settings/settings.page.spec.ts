@@ -502,7 +502,7 @@ describe('the other settings', () => {
   });
 
   const SWITCHES = [
-    ['showWidget', 'Show a widget with your numbers while PRFlow is minimized'],
+    ['showWidget', 'Show a widget with your numbers while PRFlow is minimized or behind another window'],
     ['announceNew', 'Tell me when others open a pull request'],
   ] as const;
 

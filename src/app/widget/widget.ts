@@ -18,7 +18,7 @@ const NUMBERS: { view: WidgetView; name: string; icon: IconName }[] = [
 /** More pixels than a hand trembles during a click. */
 const PULL = 4;
 
-/** The small window that stays in sight while PRFlow is minimized. Each number leads to its list. */
+/** The small window that stays in sight while PRFlow itself is not. Each number leads to its list. */
 @Component({
   selector: 'app-root',
   imports: [Icon],

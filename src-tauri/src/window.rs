@@ -1,4 +1,5 @@
-//! PRFlow's two windows: the main one, and the widget that takes its place while it is minimized.
+//! PRFlow's two windows: the main one, and the widget that takes its place while it is minimized
+//! or behind another window.
 
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -12,6 +13,7 @@ use tauri::{
 };
 use tokio::sync::Mutex;
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 use crate::commands::AppState;
 use crate::commands::settings::window_theme;
@@ -23,6 +25,10 @@ use crate::infrastructure::persistence::settings;
 
 pub const MAIN: &str = "main";
 const WIDGET: &str = "widget";
+
+/// How long another window has to be in front before the widget appears. Without this, it would
+/// flash up when you only pass by, as with Alt + Tab and straight back.
+const GLANCE: Duration = Duration::from_millis(250);
 
 /// How long the widget has to rest before its new place is saved.
 const AT_REST: Duration = Duration::from_millis(300);
@@ -72,19 +78,22 @@ pub fn bring_to_front(app: &AppHandle) {
     }
 }
 
-/// Keeps the widget in step with the main window: it is there while that one is minimized.
+/// Keeps the widget in step with the main window: it is there while that one is out of the way.
 pub fn on_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
     match (window.label(), event) {
-        (MAIN, WindowEvent::Resized(_)) if is_minimized(app) => open_widget(app),
+        (MAIN, WindowEvent::Resized(_)) if is_minimized(app) => open_widget(app, Duration::ZERO),
+        (MAIN, WindowEvent::Focused(false)) => open_widget(app, GLANCE),
+        // It can change its size while it is still behind another window.
+        (MAIN, WindowEvent::Resized(_)) if is_away(app) => {}
         // On its own, the widget would keep PRFlow running after the main window was closed.
-        (MAIN, WindowEvent::Resized(_) | WindowEvent::Destroyed) => {
+        (MAIN, WindowEvent::Resized(_) | WindowEvent::Focused(true) | WindowEvent::Destroyed) => {
             WAS_CLOSED.store(false, Ordering::Relaxed);
             remove_widget(app);
         }
         (WIDGET, WindowEvent::Moved(at)) => remember_place(app, Place { x: at.x, y: at.y }),
-        // It takes a moment to go. PRFlow may have been minimized again in the meantime.
-        (WIDGET, WindowEvent::Destroyed) => open_widget(app),
+        // It takes a moment to go. PRFlow may be out of the way again in the meantime.
+        (WIDGET, WindowEvent::Destroyed) => open_widget(app, Duration::ZERO),
         _ => {}
     }
 }
@@ -109,10 +118,11 @@ fn remove_widget(app: &AppHandle) {
 }
 
 /// Built anew each time, so it always starts with the latest numbers and colours.
-fn open_widget(app: &AppHandle) {
+fn open_widget(app: &AppHandle, after: Duration) {
     let app = app.clone();
     // Not right here: on Windows, building a window while an event is being handled never ends.
     async_runtime::spawn(async move {
+        tokio::time::sleep(after).await;
         let _one_at_a_time = OPENING.lock().await;
         if is_widget_wanted(&app) && app.get_webview_window(WIDGET).is_none() {
             let _ = build_widget(&app); // without it, PRFlow is still in the taskbar
@@ -121,9 +131,22 @@ fn open_widget(app: &AppHandle) {
 }
 
 fn is_widget_wanted(app: &AppHandle) -> bool {
-    is_minimized(app)
+    is_away(app)
         && !WAS_CLOSED.load(Ordering::Relaxed)
         && settings(app).is_some_and(|settings| settings.show_widget)
+}
+
+/// Whether the main window is minimized or another one is in front of it. Not once it is closed.
+fn is_away(app: &AppHandle) -> bool {
+    app.get_webview_window(MAIN).is_some() && (is_minimized(app) || !is_in_front(app))
+}
+
+/// Asks Windows. Tauri does not know: it calls the window focused only while the page is not.
+fn is_in_front(app: &AppHandle) -> bool {
+    // SAFETY: takes nothing, and what it returns is only compared.
+    let front = unsafe { GetForegroundWindow() };
+    app.get_webview_window(MAIN)
+        .is_some_and(|main| main.hwnd().is_ok_and(|main| main == front))
 }
 
 fn is_minimized(app: &AppHandle) -> bool {

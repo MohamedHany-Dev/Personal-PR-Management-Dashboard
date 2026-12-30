@@ -4,7 +4,8 @@
 //   npm run e2e           runs this file; add a folder to keep pictures: npm run e2e -- pictures
 //
 // It uses a throw-away data folder and its own credential, so it never touches your PRFlow or your token.
-// For the widget it takes the real mouse, three times for less than a second. If you use the mouse as well, it stops.
+// For the widget it takes the real mouse, three times for less than a second, and presses Alt + Tab once.
+// If you use the mouse as well, it stops.
 // It also puts a few notifications into the notification center, and takes them back at the end.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -424,6 +425,7 @@ try {
   };
   const restore = async () => {
     await command('restore');
+    await desktop.bringToFront(prflow.process, MAIN);
     await until('PRFlow without its widget', async () => {
       const [main, widget] = [await look(MAIN), await look(WIDGET)];
       return (!main.isMinimized && widget === null) || { main, widget };
@@ -496,6 +498,18 @@ try {
     assert.equal(await prflow.ask('location.pathname'), '/prs/my-turn');
   });
 
+  await step('has its widget as well after Alt + Tab, until it is in front again', async () => {
+    await desktop.switchAway(prflow.process, MAIN);
+    await until('the widget', async () => (await look(WIDGET))?.isVisible ?? 'none');
+    const main = await look(MAIN);
+    assert.ok(!main.isInFront && !main.isMinimized, 'PRFlow is only behind another window');
+    assert.ok(!(await look(WIDGET)).isInFront, 'the keyboard is where Alt + Tab led');
+    assert.deepEqual(await placeOfWidget(), place);
+    await desktop.bringToFront(prflow.process, MAIN);
+    await until('no widget', async () => (await look(WIDGET)) === null);
+    assert.ok((await look(MAIN)).isInFront);
+  });
+
   await step('leaves the widget closed until PRFlow was open again, and finds its place', async () => {
     const widget = await minimize();
     assert.deepEqual(await placeOfWidget(), place);
@@ -516,7 +530,7 @@ try {
   });
 
   await step('does without the widget when it is switched off', async () => {
-    const box = 'Show a widget with your numbers while PRFlow is minimized';
+    const box = 'Show a widget with your numbers while PRFlow is minimized or behind another window';
     await prflow.click('Settings');
     await prflow.click(box, 'main');
     await command('minimize');

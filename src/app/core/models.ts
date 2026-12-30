@@ -190,7 +190,7 @@ export interface Settings {
   syncIntervalMinutes: number;
   staleAfterDays: number;
   theme: Theme;
-  /** Whether a small window with the numbers appears while PRFlow is minimized. */
+  /** Whether a small window with the numbers appears while PRFlow is minimized or behind another window. */
   showWidget: boolean;
   /** Whether a notification and a flash in the taskbar tell about pull requests that others open. */
   announceNew: boolean;

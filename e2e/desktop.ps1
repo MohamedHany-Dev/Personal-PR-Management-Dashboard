@@ -17,6 +17,8 @@ public struct RECT { public int Left, Top, Right, Bottom; }
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr what, IntPtr where);
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint what, IntPtr extra);
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
 [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 '@
@@ -145,6 +147,25 @@ function Use-Mouse($window, $x, $y, $dx, $dy) {
   [void]$native::SetCursorPos($before.X, $before.Y)
 }
 
+# Alt + Tab, as pressed on the keyboard: to the window that was used before this one, and back.
+function Switch-Window($window) {
+  if ($native::GetForegroundWindow() -ne $window) { throw 'Another window is in front. Leave the PC alone and start the test again.' }
+  $native::keybd_event(0x12, 0, 0, 0)
+  try {
+    $native::keybd_event(0x09, 0, 0, 0)
+    $native::keybd_event(0x09, 0, 2, 0)
+    Start-Sleep -Milliseconds 60
+  }
+  finally { $native::keybd_event(0x12, 0, 2, 0) }
+}
+
+# Windows lets a program do this only right after a key press. F24 is on no keyboard, and does nothing.
+function Set-InFront($window) {
+  $native::keybd_event(0x87, 0, 0, 0)
+  $native::keybd_event(0x87, 0, 2, 0)
+  [void]$native::SetForegroundWindow($window)
+}
+
 # What the buttons in the title bar and in the taskbar send.
 $commands = @{ minimize = 0xF020; restore = 0xF120; close = 0xF060 }
 
@@ -156,6 +177,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     elseif ($ask.do -eq 'forget') { $told.Clear($sender); $true }
     elseif (-not $window) { @{ isGone = $true } }
     elseif ($ask.do -eq 'mouse') { Use-Mouse $window $ask.x $ask.y $ask.dx $ask.dy; $true }
+    elseif ($ask.do -eq 'switch') { Switch-Window $window; $true }
+    elseif ($ask.do -eq 'front') { Set-InFront $window; $true }
     elseif ($ask.do) { $native::PostMessage($window, 0x112, $commands[$ask.do], 0) }
     else { Read-Window $window }
   }
