@@ -19,7 +19,7 @@ import { FakeBackend } from './fake-backend';
 const HOUR = 3_600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
 
-const REPOSITORIES = [
+const ACCESSIBLE = [
   'northwind/storefront',
   'northwind/checkout-api',
   'northwind/design-system',
@@ -28,10 +28,19 @@ const REPOSITORIES = [
   'tidepool/infra',
   'tidepool/data-pipeline',
   'mona/dotfiles',
+  ...['accounts', 'billing', 'catalog', 'delivery', 'gift-cards', 'invoices', 'loyalty', 'returns', 'search', 'taxes']
+    .flatMap((name) => [`${name}-api`, `${name}-web`, `${name.toUpperCase()}-PORTAL-FRONTEND`])
+    .map((name) => `northwind/${name}`),
+  ...['alerts', 'customer-relationship-management-frontend', 'reports'].map((name) => `tidepool/${name}`),
+  ...['hello-world', 'notes', 'recipes', 'thesis'].map((name) => `mona/${name}`),
+  ...['charts', 'docs', 'lighthouse', 'moorings', 'tides'].map((name) => `harbor-labs/${name}`),
 ].map((full, index): AccessibleRepository => {
   const [owner, name] = full.split('/');
-  return { id: index + 1, owner, name, isPrivate: owner !== 'mona', isArchived: false };
+  return { id: index + 1, owner, name, isPrivate: owner !== 'mona', isArchived: name === 'thesis' };
 });
+
+/** The ones that are followed. */
+const REPOSITORIES = ACCESSIBLE.slice(0, 8);
 
 const reviewers = (...list: [string, ReviewerState][]): Reviewer[] =>
   list.map(([login, state], index) => ({
@@ -360,7 +369,7 @@ const event = (kind: ActivityKind, actor: string | null, hours: number, id: numb
 class DemoBackend extends FakeBackend {
   constructor() {
     super();
-    this.accessible = REPOSITORIES;
+    this.accessible = ACCESSIBLE;
     this.avatarImages = PICTURES;
     this.labelList = [
       { id: 1, name: 'Backend', color: 'blue' },

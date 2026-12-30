@@ -37,7 +37,7 @@
     </div>
   </section>
 
-  <section aria-labelledby="repositories">
+  <section class="wide" aria-labelledby="repositories">
     <h2 id="repositories">Repositories</h2>
     <app-repository-picker (tokenTooNarrow)="onTokenTooNarrow()" />
   </section>
@@ -94,6 +94,20 @@
     </div>
   </section>
 
+  <section aria-labelledby="notifications">
+    <h2 id="notifications">Notifications</h2>
+    <div>
+      <label class="choice">
+        <input #news type="checkbox" [checked]="settings().announceNew" (change)="toggle('announceNew', news)" />
+        Tell me when others open a pull request
+      </label>
+      <p class="faint hint">
+        Windows shows a notification, and PRFlow flashes in the taskbar. PRFlow looks for new ones with every sync, as
+        long as it is open or minimized.
+      </p>
+    </div>
+  </section>
+
   <section aria-labelledby="appearance">
     <h2 id="appearance">Appearance</h2>
     <div>
@@ -107,7 +121,7 @@
         }
       </fieldset>
       <label class="choice widget">
-        <input #widget type="checkbox" [checked]="settings().showWidget" (change)="setWidget(widget)" />
+        <input #widget type="checkbox" [checked]="settings().showWidget" (change)="toggle('showWidget', widget)" />
         Show a widget with your numbers while PRFlow is minimized
       </label>
     </div>

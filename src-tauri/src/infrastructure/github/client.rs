@@ -11,10 +11,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use super::dto::{ErrorDto, PullRequestDto, RepositoryDto, ReviewDto, UserDto};
+use super::dto::{ErrorDto, PullRequestDto, RepositoryDto, ReviewDto, TimelineDto, UserDto};
 use crate::domain::avatar::{self, AvatarUrls};
 use crate::domain::error::{AppError, ErrorKind, Result};
-use crate::domain::pull_request::{PullRequest, Review};
+use crate::domain::pull_request::{Event, PullRequest, Review};
 use crate::domain::repository::{AccessibleRepositories, RepoRef};
 
 pub const GITHUB_API: &str = "https://api.github.com/";
@@ -192,6 +192,21 @@ impl GitHubClient {
             avatar_urls: reviews.iter().filter_map(ReviewDto::avatar).collect(),
             reviews: reviews.into_iter().map(Into::into).collect(),
         })
+    }
+
+    /// What happened on a pull request so far, as far as it tells whose turn it is.
+    pub async fn events(&self, token: &SecretString, repo: &RepoRef, number: i64) -> Result<Vec<Event>> {
+        // GitHub keeps the timeline of a pull request among the issues. It takes no other permission.
+        let path = [
+            "repos",
+            repo.owner(),
+            repo.name(),
+            "issues",
+            &number.to_string(),
+            "timeline",
+        ];
+        let entries: Vec<TimelineDto> = self.get_all(token, self.url(&path, &[("per_page", PAGE_SIZE)])).await?;
+        Ok(entries.into_iter().filter_map(TimelineDto::event).collect())
     }
 
     /// Someone's picture, from the address GitHub gave for it. It takes no token to get one, so none
@@ -506,7 +521,9 @@ fn with_reason(what: &str, reason: &str) -> String {
 mod tests {
     use super::*;
     use crate::domain::error::ErrorKind;
-    use crate::domain::pull_request::{GitHubLabel, PullRequestState, RequestedReviewer, ReviewState, ReviewerKind};
+    use crate::domain::pull_request::{
+        EventKind, GitHubLabel, PullRequestState, RequestedReviewer, ReviewState, ReviewerKind,
+    };
     use crate::test_support::{
         TOKEN, days_ago, merged_json, png, pull_request_json, repository_json, review_json, server_that_hangs_up, token,
     };
@@ -1113,6 +1130,57 @@ mod tests {
         );
         assert_eq!(reviews.iter().filter(|r| r.is_bot).count(), 1);
         assert_eq!(reviews[3].submitted_at, None);
+    }
+
+    #[tokio::test]
+    async fn reads_who_was_asked_who_wrote_and_what_is_new() {
+        let server = MockServer::start().await;
+        let ana = json!({ "id": 5, "login": "ana", "type": "User" });
+        let commit = |date: &str, parents: serde_json::Value| {
+            let git = json!({ "name": "Mona", "email": "mona@example.com", "date": date });
+            json!({ "event": "committed", "sha": "aaa", "author": git, "committer": git, "message": "x", "parents": parents })
+        };
+        let first = json!([
+            commit("2026-12-01T01:00:00Z", json!([{ "sha": "bbb" }])),
+            { "event": "review_requested", "requested_reviewer": ana, "actor": ana, "created_at": "2026-12-01T02:00:00Z" },
+            { "event": "review_requested", "requested_team": { "name": "Platform" }, "created_at": "2026-12-01T02:00:00Z" },
+            { "event": "commented", "user": ana, "actor": ana, "body": "Why?", "created_at": "2026-12-01T03:00:00Z" },
+            { "event": "commented", "user": null, "body": "By a deleted account", "created_at": "2026-12-01T03:00:00Z" },
+        ]);
+        let second = json!([
+            { "event": "reviewed", "user": ana, "state": "commented", "submitted_at": "2026-12-01T04:00:00Z" },
+            { "event": "reviewed", "user": ana, "state": "pending" }, // begun, but not submitted
+            commit("2026-12-01T05:00:00Z", json!([{ "sha": "aaa" }, { "sha": "ccc" }])), // only merges the other branch
+            { "event": "ready_for_review", "actor": ana, "created_at": "2026-12-01T06:00:00Z" },
+            { "event": "labeled", "actor": ana, "label": { "name": "bug" }, "created_at": "2026-12-01T07:00:00Z" },
+            { "event": "added_later", "user": "in another shape", "created_at": "2026-12-01T07:00:00Z" },
+            { "without": "a kind" },
+        ]);
+        let next = format!(
+            "<{}/repos/acme/api/issues/12/timeline?page=2>; rel=\"next\"",
+            server.uri()
+        );
+        Mock::given(path("/repos/acme/api/issues/12/timeline"))
+            .and(query_param("per_page", "100"))
+            .respond_with(ok(first).insert_header("link", next))
+            .mount(&server)
+            .await;
+        Mock::given(path("/repos/acme/api/issues/12/timeline"))
+            .and(query_param("page", "2"))
+            .respond_with(ok(second))
+            .mount(&server)
+            .await;
+
+        let events = client(&server).events(&token(), &repo(), 12).await.unwrap();
+        let at = |hour: u32| format!("2026-12-01T{hour:02}:00:00Z").parse().unwrap();
+        let expected = [
+            (EventKind::Progress, at(1)),
+            (EventKind::Asked("ana".into()), at(2)),
+            (EventKind::Wrote("ana".into()), at(3)),
+            (EventKind::Wrote("ana".into()), at(4)),
+            (EventKind::Progress, at(6)),
+        ];
+        assert_eq!(events, expected.map(|(kind, at)| Event { kind, at }));
     }
 
     // Pictures ---------------------------------------------------------------

@@ -14,6 +14,7 @@ export class SettingsStore {
     staleAfterDays: 7,
     theme: 'system',
     showWidget: true,
+    announceNew: true,
   });
   readonly settings = this.current.asReadonly();
 

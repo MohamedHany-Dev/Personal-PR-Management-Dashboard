@@ -192,4 +192,6 @@ export interface Settings {
   theme: Theme;
   /** Whether a small window with the numbers appears while PRFlow is minimized. */
   showWidget: boolean;
+  /** Whether a notification and a flash in the taskbar tell about pull requests that others open. */
+  announceNew: boolean;
 }

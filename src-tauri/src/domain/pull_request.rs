@@ -87,6 +87,30 @@ pub struct Review {
     pub submitted_at: Option<DateTime<Utc>>,
 }
 
+/// Something that happened on a pull request, as far as it tells whose turn it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    pub kind: EventKind,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventKind {
+    /// The review of this person was requested.
+    Asked(String),
+    /// This person wrote a comment or submitted a review.
+    Wrote(String),
+    /// There is something new to look at: a commit, or a draft that is ready now.
+    Progress,
+}
+
+/// A request for review that was answered with comments, not with a submitted review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub login: String,
+    pub at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewerStatus {
@@ -112,17 +136,67 @@ pub struct Attention {
     pub waiting_for_me: bool,
 }
 
+impl Answer {
+    /// It counts like a review that only comments.
+    fn as_review(&self) -> Review {
+        Review {
+            id: 0,
+            reviewer: Some(self.login.clone()),
+            is_bot: false,
+            state: ReviewState::Commented,
+            submitted_at: Some(self.at),
+        }
+    }
+}
+
 /// GitHub's own stand-in for accounts that no longer exist.
 const DELETED_ACCOUNT: &str = "ghost";
+
+/// Who has answered a request for review with comments.
+///
+/// GitHub takes a reviewer off its list once they submit a review, but not when they only write
+/// comments. So the last step decides. Their own comment answers the request. It is open again
+/// when they are asked once more, when the author writes, and when there is something new.
+pub fn answered_requests(pr: &PullRequest, events: &[Event]) -> Vec<Answer> {
+    let people = pr
+        .requested_reviewers
+        .iter()
+        .filter(|asked| asked.kind == ReviewerKind::User);
+    let answer = |reviewer: &RequestedReviewer| {
+        let is_reviewer = |login: &str| login.eq_ignore_ascii_case(&reviewer.login);
+        let is_author = |login: &str| is_same_login(Some(login), pr.author.as_deref());
+        let last = events
+            .iter()
+            .filter(|event| match &event.kind {
+                EventKind::Asked(login) => is_reviewer(login),
+                EventKind::Wrote(login) => is_reviewer(login) || is_author(login),
+                EventKind::Progress => true,
+            })
+            .max_by_key(|event| event.at)?;
+        let has_answered = matches!(&last.kind, EventKind::Wrote(login) if is_reviewer(login));
+        has_answered.then(|| Answer {
+            login: reviewer.login.clone(),
+            at: last.at,
+        })
+    };
+    people.filter_map(answer).collect()
+}
 
 /// Works out where each reviewer stands, and from that the pull request.
 ///
 /// A reviewer's latest verdict counts: approve, request changes, or dismissed. A
-/// later comment does not take a verdict back. Being asked again does. The
-/// author's own reviews are replies, not reviews, so they never count.
-pub fn review_summary(author: Option<&str>, requested: &[RequestedReviewer], reviews: &[Review]) -> ReviewSummary {
+/// later comment does not take a verdict back. Being asked again does, until it is
+/// answered. The author's own reviews are replies, not reviews, so they never count.
+pub fn review_summary(
+    author: Option<&str>,
+    requested: &[RequestedReviewer],
+    answers: &[Answer],
+    reviews: &[Review],
+) -> ReviewSummary {
+    let comments: Vec<Review> = answers.iter().map(Answer::as_review).collect();
     let mut submitted: Vec<&Review> = reviews
         .iter()
+        .chain(&comments)
         .filter(|review| review.state != ReviewState::Pending)
         .filter(|review| !is_same_login(review.reviewer.as_deref(), author))
         .collect();
@@ -153,7 +227,11 @@ pub fn review_summary(author: Option<&str>, requested: &[RequestedReviewer], rev
         }
     }
 
-    for asked in requested {
+    let is_open = |asked: &&RequestedReviewer| {
+        let is_theirs = |answer: &Answer| answer.login.eq_ignore_ascii_case(&asked.login);
+        asked.kind == ReviewerKind::Team || !answers.iter().any(is_theirs)
+    };
+    for asked in requested.iter().filter(is_open) {
         let known = reviewers
             .iter_mut()
             .find(|r| r.kind == asked.kind && r.login.eq_ignore_ascii_case(&asked.login));
@@ -190,7 +268,9 @@ pub fn attention(pr: &PullRequest, summary: &ReviewSummary, me: Option<&str>) ->
     if pr.state != PullRequestState::Open || pr.is_draft {
         return Attention::default();
     }
-    let someone_is_asked = !pr.requested_reviewers.is_empty();
+    // GitHub's list of requested reviewers would be wrong here: it keeps those who have answered.
+    let asked = || summary.reviewers.iter().filter(|r| r.state == ReviewerState::Requested);
+    let someone_is_asked = asked().next().is_some();
     let waiting_for_author = match summary.status {
         ReviewStatus::ChangesRequested => true,
         ReviewStatus::Commented => !someone_is_asked,
@@ -203,10 +283,7 @@ pub fn attention(pr: &PullRequest, summary: &ReviewSummary, me: Option<&str>) ->
     };
     // GitHub does not tell a read-only token who belongs to a team, so a request
     // to a team never counts as a request to me.
-    let i_am_asked = pr
-        .requested_reviewers
-        .iter()
-        .any(|r| r.kind == ReviewerKind::User && is_same_login(Some(&r.login), me));
+    let i_am_asked = asked().any(|r| r.kind == ReviewerKind::User && is_same_login(Some(&r.login), me));
     let i_am_the_author = is_same_login(pr.author.as_deref(), me);
 
     Attention {
@@ -254,7 +331,7 @@ mod tests {
     }
 
     fn status(requested: &[RequestedReviewer], reviews: &[Review]) -> ReviewStatus {
-        review_summary(Some("author"), requested, reviews).status
+        review_summary(Some("author"), requested, &[], reviews).status
     }
 
     fn state_of(login: &str, summary: &ReviewSummary) -> Option<ReviewerState> {
@@ -282,8 +359,39 @@ mod tests {
     }
 
     fn attention_for(pr: &PullRequest, reviews: &[Review], me: &str) -> Attention {
-        let summary = review_summary(pr.author.as_deref(), &pr.requested_reviewers, reviews);
+        let summary = review_summary(pr.author.as_deref(), &pr.requested_reviewers, &[], reviews);
         attention(pr, &summary, Some(me))
+    }
+
+    fn asked(login: &str, hour: u32) -> Event {
+        Event {
+            kind: EventKind::Asked(login.into()),
+            at: at(hour),
+        }
+    }
+
+    fn wrote(login: &str, hour: u32) -> Event {
+        Event {
+            kind: EventKind::Wrote(login.into()),
+            at: at(hour),
+        }
+    }
+
+    fn progress(hour: u32) -> Event {
+        Event {
+            kind: EventKind::Progress,
+            at: at(hour),
+        }
+    }
+
+    /// Where a pull request stands on which nobody has submitted a review, but this happened.
+    fn summary_after(pr: &PullRequest, events: &[Event]) -> ReviewSummary {
+        let answers = answered_requests(pr, events);
+        review_summary(pr.author.as_deref(), &pr.requested_reviewers, &answers, &[])
+    }
+
+    fn attention_after(pr: &PullRequest, events: &[Event], me: &str) -> Attention {
+        attention(pr, &summary_after(pr, events), Some(me))
     }
 
     // Review status ---------------------------------------------------------
@@ -325,7 +433,7 @@ mod tests {
             review(1, "ana", ReviewState::Approved),
             review(2, "ana", ReviewState::Commented),
         ];
-        let summary = review_summary(Some("author"), &[], &reviews);
+        let summary = review_summary(Some("author"), &[], &[], &reviews);
         assert_eq!(summary.status, ReviewStatus::Approved);
         assert_eq!(state_of("ana", &summary), Some(ReviewerState::Approved));
         assert_eq!(summary.reviewers[0].reviewed_at, Some(at(1)));
@@ -334,7 +442,7 @@ mod tests {
     #[test]
     fn dismissed_approval_no_longer_counts() {
         let reviews = [review(1, "ana", ReviewState::Dismissed)];
-        let summary = review_summary(Some("author"), &[], &reviews);
+        let summary = review_summary(Some("author"), &[], &[], &reviews);
         assert_eq!(summary.status, ReviewStatus::Pending);
         assert_eq!(state_of("ana", &summary), Some(ReviewerState::Dismissed));
     }
@@ -348,7 +456,7 @@ mod tests {
     #[test]
     fn re_requested_reviewer_counts_as_pending_again() {
         let reviews = [review(1, "ana", ReviewState::ChangesRequested)];
-        let summary = review_summary(Some("author"), &[user("ana")], &reviews);
+        let summary = review_summary(Some("author"), &[user("ana")], &[], &reviews);
         assert_eq!(summary.status, ReviewStatus::Pending);
         assert_eq!(state_of("ana", &summary), Some(ReviewerState::Requested));
         assert_eq!(summary.reviewers.len(), 1, "one person, one entry");
@@ -357,7 +465,7 @@ mod tests {
     #[test]
     fn the_authors_own_reviews_never_count() {
         let reviews = [review(1, "author", ReviewState::Commented)];
-        let summary = review_summary(Some("author"), &[], &reviews);
+        let summary = review_summary(Some("author"), &[], &[], &reviews);
         assert_eq!(summary.status, ReviewStatus::Pending);
         assert!(summary.reviewers.is_empty());
     }
@@ -375,7 +483,7 @@ mod tests {
             review(2, "ana", ReviewState::Approved),
             review(3, "AUTHOR", ReviewState::Commented),
         ];
-        let summary = review_summary(Some("author"), &[], &reviews);
+        let summary = review_summary(Some("author"), &[], &[], &reviews);
         assert_eq!(summary.status, ReviewStatus::Approved);
         assert_eq!(summary.reviewers.len(), 1);
     }
@@ -386,7 +494,7 @@ mod tests {
             submitted_at: None,
             ..review(1, "ana", ReviewState::Pending)
         };
-        let summary = review_summary(Some("author"), &[], &[draft]);
+        let summary = review_summary(Some("author"), &[], &[], &[draft]);
         assert_eq!(summary.status, ReviewStatus::Pending);
         assert!(summary.reviewers.is_empty());
     }
@@ -397,7 +505,7 @@ mod tests {
             reviewer: None,
             ..review(1, "x", ReviewState::Approved)
         };
-        let summary = review_summary(None, &[], &[ghost]);
+        let summary = review_summary(None, &[], &[], &[ghost]);
         assert_eq!(summary.status, ReviewStatus::Approved);
         assert_eq!(summary.reviewers[0].login, "ghost");
     }
@@ -408,9 +516,95 @@ mod tests {
             kind: ReviewerKind::Team,
             login: "Platform".into(),
         };
-        let summary = review_summary(Some("author"), &[team], &[]);
+        let summary = review_summary(Some("author"), &[team], &[], &[]);
         assert_eq!(summary.reviewers[0].kind, ReviewerKind::Team);
         assert_eq!(summary.reviewers[0].state, ReviewerState::Requested);
+    }
+
+    // Requests that were answered with comments --------------------------------
+
+    /// Who of ana and ben has answered. Both are asked to review what author opened.
+    fn answered(events: &[Event]) -> Vec<Answer> {
+        answered_requests(&pull_request(&[user("ana"), user("ben")]), events)
+    }
+
+    fn by_ana(hour: u32) -> Vec<Answer> {
+        vec![Answer {
+            login: "ana".into(),
+            at: at(hour),
+        }]
+    }
+
+    #[test]
+    fn a_comment_answers_the_request() {
+        assert_eq!(answered(&[asked("ana", 1), asked("ben", 1)]), []);
+        assert_eq!(
+            answered(&[asked("ana", 1), asked("ben", 1), wrote("ana", 2)]),
+            by_ana(2)
+        );
+    }
+
+    #[test]
+    fn a_comment_from_before_the_request_answers_nothing() {
+        assert_eq!(answered(&[wrote("ana", 1), asked("ana", 2)]), []);
+    }
+
+    #[test]
+    fn the_request_is_open_again_once_the_author_does_something() {
+        for next in [asked("ana", 3), wrote("author", 3), progress(3)] {
+            let mut events = vec![asked("ana", 1), wrote("ana", 2), next.clone()];
+            assert_eq!(answered(&events), [], "{next:?}");
+            events.push(wrote("ana", 4));
+            assert_eq!(answered(&events), by_ana(4), "{next:?}");
+        }
+    }
+
+    #[test]
+    fn what_others_do_does_not_open_it_again() {
+        let events = [asked("ana", 1), wrote("ana", 2), wrote("zoe", 3), asked("ben", 4)];
+        assert_eq!(answered(&events), by_ana(2));
+    }
+
+    #[test]
+    fn the_time_decides_and_not_the_order() {
+        let events = [wrote("ana", 5), progress(3), asked("ana", 1)];
+        assert_eq!(answered(&events), by_ana(5));
+    }
+
+    #[test]
+    fn answers_match_case_insensitively() {
+        let events = [asked("Ana", 1), wrote("ANA", 2)];
+        assert_eq!(answered(&events), by_ana(2));
+        assert_eq!(answered(&[&events[..], &[wrote("AUTHOR", 3)]].concat()), []);
+    }
+
+    #[test]
+    fn a_team_with_my_name_has_not_answered() {
+        let team = RequestedReviewer {
+            kind: ReviewerKind::Team,
+            login: "ana".into(),
+        };
+        assert_eq!(answered_requests(&pull_request(&[team]), &[wrote("ana", 2)]), []);
+    }
+
+    #[test]
+    fn an_answer_counts_like_a_review_that_only_comments() {
+        let pr = pull_request(&[user("ana")]);
+        let summary = summary_after(&pr, &[asked("ana", 1), wrote("ana", 2)]);
+        assert_eq!(summary.status, ReviewStatus::Commented);
+        assert_eq!(state_of("ana", &summary), Some(ReviewerState::Commented));
+        assert_eq!(summary.reviewers[0].reviewed_at, Some(at(2)));
+        assert_eq!(summary.reviewers.len(), 1, "one person, one entry");
+    }
+
+    #[test]
+    fn an_answer_does_not_take_back_a_verdict() {
+        let pr = pull_request(&[user("ana")]);
+        let reviews = [review(1, "ana", ReviewState::ChangesRequested)];
+        let answers = answered_requests(&pr, &[asked("ana", 2), wrote("ana", 3)]);
+        let summary = review_summary(Some("author"), &pr.requested_reviewers, &answers, &reviews);
+        assert_eq!(summary.status, ReviewStatus::ChangesRequested);
+        assert_eq!(state_of("ana", &summary), Some(ReviewerState::ChangesRequested));
     }
 
     // Whose turn it is -------------------------------------------------------
@@ -461,6 +655,34 @@ mod tests {
         let pr = pull_request(&[user("Me")]);
         assert!(attention_for(&pr, &[], "me").waiting_for_me);
         assert!(!attention_for(&pr, &[], "ben").waiting_for_me);
+    }
+
+    #[test]
+    fn once_i_have_commented_it_waits_for_the_author() {
+        let pr = pull_request(&[user("me")]);
+        let events = [asked("me", 1), wrote("me", 2)];
+        let turn = Attention {
+            waiting_for_author: true,
+            ..Attention::default()
+        };
+        assert_eq!(attention_after(&pr, &events, "me"), turn);
+        assert!(attention_after(&pr, &events, "author").waiting_for_me);
+
+        let answer = [&events[..], &[wrote("author", 3)]].concat();
+        let turn = attention_after(&pr, &answer, "me");
+        assert!(turn.waiting_for_me && turn.waiting_for_review);
+        assert!(!attention_after(&pr, &answer, "author").waiting_for_me);
+    }
+
+    #[test]
+    fn once_i_have_commented_it_waits_for_whoever_is_still_asked() {
+        let pr = pull_request(&[user("me"), user("ben")]);
+        let events = [asked("me", 1), asked("ben", 1), wrote("me", 2)];
+        let turn = attention_after(&pr, &events, "me");
+        assert!(turn.waiting_for_review);
+        assert!(!turn.waiting_for_me);
+        assert!(!turn.waiting_for_author);
+        assert!(attention_after(&pr, &events, "ben").waiting_for_me);
     }
 
     #[test]

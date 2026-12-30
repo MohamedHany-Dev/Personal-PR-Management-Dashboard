@@ -36,8 +36,8 @@ One background task in `application/scheduler.rs` decides when to sync and also 
 
 1. **Ask for two lists at once**, 100 to a page: the open pull requests, and those that are merged or closed. The second one has the latest change first, so PRFlow stops as soon as it reaches what it has read before. The first time, it goes back 12 weeks. With each list goes its ETag from last time, unless the open ones needed more than one page. When GitHub answers "not modified" to both, the repository is done.
 2. **Look up the ones that are gone** from the open list without being in the other.
-3. **Read the reviews** of pull requests that changed since their reviews were last read, six at a time. Of those that ended before PRFlow knew them, it reads only the last two weeks: the dashboard needs no more.
-4. **Save in batches of 60**, each pull request together with its reviews. Only when all are in does PRFlow close what is gone and note the repository as synced. A sync that is cut short keeps what it had and loses nothing.
+3. **Read the reviews** of pull requests that changed since their reviews were last read, six at a time. Of those that ended before PRFlow knew them, it reads only the last two weeks: the dashboard needs no more. Where an open one waits for a person, PRFlow reads its timeline as well. It shows [who has answered with comments only](data-model.md#what-is-worked-out-not-stored).
+4. **Save in batches of 60**, each pull request together with its reviews and answers. Only when all are in does PRFlow close what is gone and note the repository as synced. A sync that is cut short keeps what it had and loses nothing.
 
 If GitHub has a problem with the second list only, the open ones are stored all the same. The rest comes with the next sync.
 
@@ -54,6 +54,16 @@ The windows hear about every step through the event `sync-status` and then read 
 - **Dragging** starts after four pixels, also on a number. From there on, Windows moves the widget. Once it rests, PRFlow saves its place.
 - **The rules for its place** are in `domain/placement.rs`: where you left it, but never outside a screen. The first time, that is the bottom right corner of the screen PRFlow is on.
 
+## New pull requests
+
+After every sync, PRFlow tells about the pull requests that others have opened since the last one.
+
+- **What is new** is found out in `application/sync.rs`. GitHub counts pull requests up. So in a repository that was synced before, an open one is new when its number is higher than all that PRFlow knows. One that was only opened again is not. The first sync of a repository finds nothing new, because all of it was there before.
+- **The words** come from `domain/news.rs`: one notification for each sync, without your own pull requests. The notification center shows only the first two lines until you unfold the notification, so these have to make sense by themselves.
+- **The notification** is Windows' own, sent by `notification.rs` under the identifier in `tauri.conf.json`. The installer puts the same name on the shortcut in the start menu, and that is where Windows takes PRFlow's name and icon from.
+- **A click** is up to Windows. The notification carries a link to GitHub, so it leads there even when PRFlow is closed. Windows would tell PRFlow about a click only while the notification is on the screen, not about one in the notification center. PRFlow uses this for one thing: the flashing stops.
+- **The flashing** is Tauri's `request_user_attention`. It does nothing while PRFlow is in front.
+
 ## When something goes wrong
 
 | What happens                         | What PRFlow does                                                          |
@@ -63,6 +73,7 @@ The windows hear about every step through the event `sync-status` and then read 
 | Request limit reached                | Ends the sync, and goes on as soon as GitHub allows                       |
 | Token refused (401)                  | Ends the sync and asks for a new token. It does not try again by itself   |
 | No access to a repository (403, 404) | Notes it with the repository and goes on with the next                    |
+| No access to a timeline (403, 404)   | Goes by GitHub's list of requested reviewers alone                        |
 | Organization left out of the list    | Says so above the repositories. GitHub names them in `X-GitHub-SSO`       |
 | A picture cannot be fetched          | Keeps the one it has, or initials. Asks again with the next sync          |
 | Database cannot be opened            | Shows the window anyway, with the reason                                  |
@@ -75,7 +86,8 @@ None of these removes data that was synced before.
 - **The windows** may call the commands in their own file in `capabilities` and listen to events. For the main window these are 25. For the widget they are 10, and none of them changes your data. Neither window has access to files, programs or the network.
 - **Input** is checked again in Rust, whatever a window sends.
 - **Pictures of people** are fetched by Rust, without the token, and only from GitHub's own servers, `https://*.githubusercontent.com`. The window gets them as data.
-- **Links** open in the browser only when they start with `https://github.com/`.
+- **Links** open in the browser only when they start with `https://github.com/`. That goes for the link in a notification too.
+- **Notifications** take titles as text, never as markup. So nobody can put a button or a link into one by the title of a pull request.
 - **The content policy** in `tauri.conf.json` allows only PRFlow's own scripts and styles.
 
 Development builds accept three environment variables for the end-to-end test, `PRFLOW_GITHUB_API_URL`, `PRFLOW_DATA_DIR` and `PRFLOW_CREDENTIAL`. Release builds ignore them.
@@ -105,12 +117,13 @@ Everything you add yourself is on a violet ground, so you can always tell it fro
 | The windows, used by what is written on them, on a stand-in for Rust | `*.spec.ts`           |
 | The real program with its database, Credential Manager and windows   | `e2e/run.mjs`         |
 
-The last one minimizes PRFlow and moves its widget with the real mouse, through `e2e/desktop.ps1`. It uses its own data folder and credential, so it never touches an installed PRFlow.
+The last one minimizes PRFlow, moves its widget with the real mouse, and reads its notifications from Windows, all through `e2e/desktop.ps1`. It uses its own data folder and credential, so it never touches an installed PRFlow.
 
 ## Worth knowing before you change something
 
 - **Styles need a nonce.** Tauri adds one to the content policy, and `index.html` hands it to Angular as `ngCspNonce`. Without it the window refuses every component's styles.
 - **A new command** has to be named in three places: `lib.rs`, `build.rs`, and the file in `capabilities` of the window that calls it. A test compares them.
+- **A development build shows no notifications on the screen**, only in the notification center. Windows shows them only for programs that have a shortcut in the start menu.
 - **Never build a window while handling an event.** On Windows, that call does not return. `window.rs` does it in a task of its own.
 - **The widget never takes the focus**, so it does not interrupt your typing elsewhere. Windows shows no tooltips in such a window. Whatever it has to say must be written on it.
 - **The widget has no `shadow`** in `tauri.conf.json`, because that leaves a white band along its edge. Windows 11 rounds its corners because `window.rs` asks for it.

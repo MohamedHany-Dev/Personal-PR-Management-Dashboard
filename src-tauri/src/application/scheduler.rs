@@ -12,8 +12,9 @@ use super::connection;
 use super::context::AppContext;
 use super::sync::sync_all;
 use crate::domain::error::{AppError, ErrorKind, Result};
+use crate::domain::news::{NewPullRequest, News};
 use crate::infrastructure::github::RateLimit;
-use crate::infrastructure::persistence::{repositories, settings};
+use crate::infrastructure::persistence::{account, repositories, settings};
 
 /// The pause after a run that could not reach GitHub, and the shortest pause of all.
 const SHORT_PAUSE: TimeDelta = TimeDelta::minutes(1);
@@ -37,6 +38,7 @@ pub struct Scheduler {
     ctx: Arc<AppContext>,
     status: Mutex<SyncStatus>,
     on_change: Box<dyn Fn(SyncStatus) + Send + Sync>,
+    on_news: Box<dyn Fn(News) + Send + Sync>,
     requested: Notify,
     replan: Notify,
 }
@@ -47,12 +49,17 @@ struct LastRun {
 }
 
 impl Scheduler {
-    /// `on_change` hears about every step, in order.
-    pub fn new(ctx: Arc<AppContext>, on_change: impl Fn(SyncStatus) + Send + Sync + 'static) -> Self {
+    /// `on_change` hears about every step, in order. `on_news` hears about pull requests that others opened.
+    pub fn new(
+        ctx: Arc<AppContext>,
+        on_change: impl Fn(SyncStatus) + Send + Sync + 'static,
+        on_news: impl Fn(News) + Send + Sync + 'static,
+    ) -> Self {
         Self {
             ctx,
             status: Mutex::default(),
             on_change: Box::new(on_change),
+            on_news: Box::new(on_news),
             requested: Notify::new(),
             replan: Notify::new(),
         }
@@ -117,6 +124,7 @@ impl Scheduler {
             });
         })
         .await;
+        self.announce(&report.new);
         if report.stopped_by.is_none() {
             // Everything that matters is in by now, so a failure here is not worth a message.
             let _ = avatars::refresh(&self.ctx).await;
@@ -137,6 +145,17 @@ impl Scheduler {
         LastRun {
             finished_at: Utc::now(),
             stopped_by: report.stopped_by,
+        }
+    }
+
+    fn announce(&self, new: &[NewPullRequest]) {
+        let read = self.ctx.db.with(|c| Ok((settings::load(c)?, account::load(c)?)));
+        // They are in the lists by now, so a failure here is not worth a message.
+        if let Ok((settings, account)) = read
+            && settings.announce_new
+            && let Some(news) = News::about(new, account.map(|account| account.login).as_deref())
+        {
+            (self.on_news)(news);
         }
     }
 
@@ -208,13 +227,14 @@ mod tests {
     use crate::domain::error::ErrorKind;
     use crate::domain::settings::{Settings, Theme};
     use crate::infrastructure::github::GitHubUser;
-    use crate::infrastructure::persistence::{account, avatars, settings};
+    use crate::infrastructure::persistence::repositories::Bookmark;
+    use crate::infrastructure::persistence::{account, avatars, pull_requests, settings};
     use crate::test_support::{World, png, pull_request_json, token};
     use chrono::TimeDelta;
-    use serde_json::json;
+    use serde_json::{Value, json};
     use std::time::Duration;
     use url::Url;
-    use wiremock::matchers::path;
+    use wiremock::matchers::{path, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     // When ---------------------------------------------------------------------
@@ -292,6 +312,7 @@ mod tests {
         ctx: Arc<AppContext>,
         scheduler: Arc<Scheduler>,
         history: Arc<Mutex<Vec<SyncStatus>>>,
+        news: Arc<Mutex<Vec<News>>>,
         task: tokio::task::JoinHandle<()>,
     }
 
@@ -311,10 +332,13 @@ mod tests {
                 .await;
             let ctx = Arc::new(ctx);
             let history = Arc::new(Mutex::new(Vec::new()));
-            let log = history.clone();
-            let scheduler = Arc::new(Scheduler::new(ctx.clone(), move |status| {
-                log.lock().unwrap().push(status)
-            }));
+            let news = Arc::new(Mutex::new(Vec::new()));
+            let (log, told) = (history.clone(), news.clone());
+            let scheduler = Arc::new(Scheduler::new(
+                ctx.clone(),
+                move |status| log.lock().unwrap().push(status),
+                move |news| told.lock().unwrap().push(news),
+            ));
             let running = scheduler.clone();
             let task = tokio::spawn(async move { running.run().await });
             Self {
@@ -322,6 +346,7 @@ mod tests {
                 ctx,
                 scheduler,
                 history,
+                news,
                 task,
             }
         }
@@ -360,12 +385,18 @@ mod tests {
         }
     }
 
+    const SETTINGS: Settings = Settings {
+        sync_interval_minutes: 10,
+        stale_after_days: 7,
+        theme: Theme::System,
+        show_widget: true,
+        announce_new: true,
+    };
+
     fn save_interval(ctx: &AppContext, sync_interval_minutes: u32) {
         let changed = Settings {
             sync_interval_minutes,
-            stale_after_days: 7,
-            theme: Theme::System,
-            show_widget: true,
+            ..SETTINGS
         };
         ctx.db.write(|c| settings::save(c, changed)).unwrap();
     }
@@ -390,6 +421,62 @@ mod tests {
                 .any(|s| s.is_running && s.total == 1 && s.current_repository.as_deref() == Some("acme/api"))
         );
         assert_eq!(history.last(), Some(&status), "listeners know what status() says");
+    }
+
+    /// Starts with acme/api as it was synced before, and what GitHub has there by now. Waits for the first run.
+    async fn started_with(announce_new: bool, open: Vec<Value>) -> Running {
+        let world = World::connected().await;
+        let settings = Settings {
+            announce_new,
+            ..SETTINGS
+        };
+        let prepare = |c: &mut rusqlite::Connection| {
+            repositories::record_success(c, 1, &Bookmark::default(), Utc::now())?;
+            settings::save(c, settings)
+        };
+        world.ctx.db.with(prepare).unwrap();
+        let count = open.len();
+        for (at, body) in [("/repos/acme/api/pulls", json!(open)), ("", json!([]))] {
+            let request = Mock::given(path_regex(format!("{at}$")));
+            let answer = ResponseTemplate::new(200)
+                .set_body_json(body)
+                .set_delay(Duration::from_millis(40));
+            request.respond_with(answer).mount(&world.server).await;
+        }
+        let running = Running::start(world, Duration::ZERO).await;
+        running
+            .until("the pull requests", |s| {
+                !s.is_running && s.next_sync_at.is_some_and(|at| at > Utc::now())
+            })
+            .await;
+        let stored = running.ctx.db.with(|c| pull_requests::list_open(c, None)).unwrap();
+        assert_eq!(stored.len(), count);
+        running
+    }
+
+    fn opened_by(author: &str, number: i64) -> Value {
+        let mut pr = pull_request_json(number);
+        pr["user"]["login"] = json!(author);
+        pr
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tells_once_about_everything_that_others_opened() {
+        let open = vec![opened_by("mona", 12), opened_by("priya", 13), opened_by("ana", 14)];
+        let running = started_with(true, open).await;
+        running.scheduler.request_sync();
+        running.until("the next run", |s| s.is_running).await;
+        running.until_idle().await;
+
+        let news = running.news.lock().unwrap();
+        let titles: Vec<&str> = news.iter().map(|news| news.title.as_str()).collect();
+        assert_eq!(titles, ["2 new pull requests"], "mona knows about her own");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn tells_nothing_when_that_is_switched_off() {
+        let running = started_with(false, vec![opened_by("priya", 13)]).await;
+        assert_eq!(*running.news.lock().unwrap(), []);
     }
 
     /// acme/api with one pull request by mona, whose picture GitHub answers like this.

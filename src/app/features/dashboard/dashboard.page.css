@@ -12,6 +12,10 @@
   padding: 48px 32px 32px;
 }
 
+.setup.wide {
+  max-width: 1000px;
+}
+
 .intro {
   max-width: 540px;
   margin: 6px 0 24px;
@@ -82,7 +86,7 @@ header p app-icon {
   --tone: var(--pending);
 }
 
-.button {
+header .button {
   margin-left: 4px;
 }
 

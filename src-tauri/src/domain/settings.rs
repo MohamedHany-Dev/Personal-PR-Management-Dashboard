@@ -16,9 +16,16 @@ pub struct Settings {
     pub theme: Theme,
     /// The small window with the numbers, while PRFlow is minimized.
     pub show_widget: bool,
+    /// A notification, and a flash in the taskbar, when others open pull requests.
+    pub announce_new: bool,
 }
 
 impl Settings {
+    /// Whether the user has just switched the notifications on. Then they get to see one.
+    pub fn starts_announcing(self, before: Self) -> bool {
+        self.announce_new && !before.announce_new
+    }
+
     pub fn checked(self) -> Result<Self> {
         if !matches!(self.sync_interval_minutes, 0 | 5 | 10 | 15 | 30 | 60) {
             return Err(AppError::validation("Choose one of the listed sync intervals."));
@@ -41,8 +48,24 @@ mod tests {
             stale_after_days,
             theme: Theme::System,
             show_widget: true,
+            announce_new: true,
         }
         .checked()
+    }
+
+    #[test]
+    fn an_example_is_due_only_when_the_notifications_are_switched_on() {
+        let settings = |announce_new, stale_after_days| Settings {
+            announce_new,
+            ..check(10, stale_after_days).unwrap()
+        };
+        assert!(settings(true, 7).starts_announcing(settings(false, 7)));
+        assert!(
+            !settings(true, 8).starts_announcing(settings(true, 7)),
+            "something else changed"
+        );
+        assert!(!settings(false, 7).starts_announcing(settings(true, 7)));
+        assert!(!settings(false, 8).starts_announcing(settings(false, 7)));
     }
 
     #[test]

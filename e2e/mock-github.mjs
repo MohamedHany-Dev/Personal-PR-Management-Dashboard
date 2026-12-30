@@ -97,7 +97,7 @@ function answer(github, url, headers) {
     if (!github.repositories.some((repo) => repo.full_name === `${owner}/${name}`)) return NOT_FOUND;
     const asked = inRepository.filter((pr) => pr.state === (url.searchParams.get('state') ?? 'open'));
     if (url.searchParams.get('sort') === 'updated') asked.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-    const listed = paged(github, url, asked.map(withoutReviews));
+    const listed = paged(github, url, asked.map(inList));
     const etag = `"${createHash('sha256').update(JSON.stringify(listed)).digest('hex')}"`;
     return headers['if-none-match'] === etag
       ? { status: 304, headers: { etag } }
@@ -105,12 +105,14 @@ function answer(github, url, headers) {
   }
   const pr = inRepository.find((candidate) => String(candidate.number) === number);
   if (!pr) return NOT_FOUND;
-  return part === 'reviews' ? paged(github, url, pr.reviews) : { status: 200, body: withoutReviews(pr) };
+  if (part === 'timeline') return paged(github, url, pr.timeline);
+  return part === 'reviews' ? paged(github, url, pr.reviews) : { status: 200, body: inList(pr) };
 }
 
 const NOT_FOUND = { status: 404, body: { message: 'Not Found' } };
 
-function withoutReviews({ reviews, ...pr }) {
+/** Without the parts that GitHub has separately. */
+function inList({ reviews, timeline, ...pr }) {
   return pr;
 }
 
@@ -134,6 +136,9 @@ export function repository(id, fullName, more = {}) {
   const [owner, name] = fullName.split('/');
   return { id, name, full_name: fullName, owner: account(owner), private: true, archived: false, ...more };
 }
+
+/** A comment in the conversation. It is no review, so whoever writes one stays on the list of requested reviewers. */
+export const comment = (login) => ({ event: 'commented', user: account(login), body: '…', created_at: hoursAgo(0) });
 
 export const label = (name, color) => ({ name, color, default: false, description: null });
 
@@ -160,6 +165,11 @@ export function pullRequest(id, repo, number, title, { author, requested = [], r
       user: account(login),
       state,
       submitted_at: hoursAgo(hours),
+    })),
+    timeline: requested.map((login) => ({
+      event: 'review_requested',
+      requested_reviewer: account(login),
+      created_at: hoursAgo(48),
     })),
     ...more,
   };

@@ -213,13 +213,18 @@ function inPage() {
       const exact = found.filter((control) => nameOf(control) === name);
       const [control] = exact.length ? exact : found;
       if (!control) return { missing: name, controls: controls.map(nameOf).join(' | ') };
+      const look = () => {
+        const box = control.getBoundingClientRect();
+        const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+        const top = document.elementFromPoint(x, y);
+        return control.contains(top) || top?.closest('label')?.contains(control)
+          ? { x, y }
+          : { covered: name, by: top?.outerHTML.slice(0, 200) };
+      };
+      const spot = look();
+      if (!spot.covered) return spot;
       control.scrollIntoView({ block: 'center' });
-      const box = control.getBoundingClientRect();
-      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
-      const top = document.elementFromPoint(x, y);
-      if (!control.contains(top) && !top?.closest('label')?.contains(control))
-        return { covered: name, by: top?.outerHTML.slice(0, 200) };
-      return { x, y };
+      return look();
     },
   };
 }

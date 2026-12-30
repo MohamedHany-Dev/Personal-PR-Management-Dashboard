@@ -1,0 +1,48 @@
+<header>
+  <h3>
+    <button
+      #header
+      type="button"
+      [disabled]="!canFold()"
+      [attr.aria-expanded]="canFold() ? isOpen() : null"
+      (click)="fold()"
+    >
+      <app-icon name="chevron" />
+      <app-avatar [login]="owner()" />
+      <strong [id]="id">{{ owner() }}</strong>&ngsp;
+      <span class="faint">{{ amount() }}</span>
+    </button>
+  </h3>
+  <ng-content select=".action" />
+</header>
+@if (shown().length) {
+  <ul>
+    @for (item of shown(); track item.id) {
+      <li [class.followed]="item.monitored">
+        <label>
+          <input #box type="checkbox" [checked]="item.monitored" (change)="toggle(item, box)" />
+          <span class="name">{{ item.name }}</span>
+          @if (item.isArchived) {
+            &ngsp;<span class="faint">Archived</span>
+          }
+          @if (item.monitored?.openPullRequests; as open) {
+            &ngsp;<span class="faint">{{ open }} open</span>
+          }
+          @if (item.isPrivate) {
+            <app-icon name="lock" title="Private" />
+          }
+        </label>
+        @if (item.monitored?.error; as error) {
+          <p class="problem"><app-icon name="warning" />{{ error.message }}</p>
+        }
+      </li>
+    }
+    @if (more()) {
+      <li class="more">
+        <button type="button" (click)="fold()">
+          {{ more() }} more<span class="visually-hidden"> in {{ owner() }}</span>
+        </button>
+      </li>
+    }
+  </ul>
+}

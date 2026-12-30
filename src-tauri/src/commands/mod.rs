@@ -44,7 +44,7 @@ fn open_in_browser(url: &str) -> Result<()> {
 }
 
 /// Addresses come from synced data, so nothing but GitHub's own pages gets through.
-fn github_page(url: &str) -> Result<&str> {
+pub fn github_page(url: &str) -> Result<&str> {
     if url.starts_with("https://github.com/") {
         Ok(url)
     } else {

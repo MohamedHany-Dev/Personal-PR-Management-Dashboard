@@ -25,6 +25,7 @@ pub mod avatar;
 pub mod customization;
 pub mod error;
 pub mod history;
+pub mod news;
 pub mod placement;
 pub mod pull_request;
 pub mod repository;

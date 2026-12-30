@@ -5,6 +5,7 @@
 //
 // It uses a throw-away data folder and its own credential, so it never touches your PRFlow or your token.
 // For the widget it takes the real mouse, three times for less than a second. If you use the mouse as well, it stops.
+// It also puts a few notifications into the notification center, and takes them back at the end.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
@@ -21,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openDesktop } from './desktop.mjs';
-import { hoursAgo, label, pastPullRequest, pullRequest, repository, startGitHub } from './mock-github.mjs';
+import { comment, hoursAgo, label, pastPullRequest, pullRequest, repository, startGitHub } from './mock-github.mjs';
 import { pause, startPRFlow, until } from './window.mjs';
 
 const EXE = resolve(import.meta.dirname, '../src-tauri/target/debug/prflow.exe');
@@ -37,6 +38,7 @@ if (pictures) mkdirSync(pictures, { recursive: true });
 const data = mkdtempSync(join(tmpdir(), 'prflow-e2e-'));
 const github = await startGitHub();
 const desktop = openDesktop();
+await desktop.forgetNotifications(); // from a run that was cut off
 const start = (folder = data) =>
   startPRFlow(EXE, { PRFLOW_DATA_DIR: folder, PRFLOW_CREDENTIAL: CREDENTIAL, PRFLOW_GITHUB_API_URL: github.url });
 
@@ -271,6 +273,28 @@ try {
     assert.deepEqual(await lastWeek('app-cycle-time-chart'), ['2d, 2 merged']);
   });
 
+  await step('stops waiting for me once I have commented, until the author answers', async () => {
+    const write = async (login) => {
+      payments.timeline.push(comment(login));
+      payments.updated_at = hoursAgo(0);
+      await prflow.click('Sync now');
+    };
+    await prflow.click('Waiting for me', 'nav');
+    await prflow.see('Retry failed payments twice');
+    await write('mona');
+    await prflow.notSee('Retry failed payments twice');
+    await prflow.see('Waiting for me 1');
+    await prflow.click('Waiting for author', 'nav');
+    await prflow.see('Retry failed payments twice');
+
+    await write('priya');
+    await prflow.notSee('Retry failed payments twice');
+    await prflow.see('Waiting for me 2');
+    await prflow.click('Waiting for me', 'nav');
+    await prflow.see('Retry failed payments twice');
+    await syncIsOver();
+  });
+
   await step('asks GitHub for no more than what changed', async () => {
     github.requests.length = 0;
     github.pictureRequests.length = 0;
@@ -415,9 +439,13 @@ try {
     const { x, y } = await look(WIDGET);
     return { x, y };
   };
+  /** Syncs without a click, for when PRFlow is minimized. */
+  const sync = () => prflow.ask(`document.querySelector('app-sync-panel button').click()`);
+  const TELL_ME = 'Tell me when others open a pull request';
   let place;
 
   await step('shows the numbers in a widget while it is minimized, on top but out of the way', async () => {
+    await prflow.click(TELL_ME, 'main'); // off, until the steps about notifications
     const widget = await minimize();
     await widget.see('2 for you 5 open 2 to review');
     assert.ok(await isDark(widget), 'in the same colours');
@@ -438,10 +466,10 @@ try {
 
   await step('counts again while it stays minimized, and says when it cannot', async () => {
     const widget = await prflow.widget();
-    const sync = () => prflow.ask(`document.querySelector('app-sync-panel button').click()`);
     github.pullRequests.push(pullRequest(104, api, 10, 'Log slow queries', { author: 'tomasz', requested: ['mona'] }));
     await sync();
     await widget.see('3 for you 6 open 3 to review');
+    assert.deepEqual(await desktop.notifications(), [], 'they are switched off');
     github.pullRequests.pop();
     github.isDown = true;
     await sync();
@@ -514,6 +542,58 @@ try {
     await prflow.click('Settings');
   });
 
+  /** Waits until this is the latest of PRFlow's notifications. */
+  const seeNotification = async (words, link) => {
+    let latest;
+    await until(`the notification "${words}"`, async () => {
+      [latest] = await desktop.notifications();
+      return latest?.words === words || (latest ?? 'none');
+    });
+    assert.equal(latest.link, link);
+  };
+
+  await step('shows what a notification looks like as soon as they are switched on', async () => {
+    await prflow.click(TELL_ME, 'main');
+    await seeNotification(
+      'Notifications are on | This is how PRFlow tells you about new pull requests. | Click one to open it on GitHub.',
+      'https://github.com/pulls',
+    );
+  });
+
+  await step('tells about a new pull request while it is minimized, and flashes in the taskbar', async () => {
+    await minimize();
+    await look(MAIN); // from here on, only a new flash counts
+    github.pullRequests.push(
+      pullRequest(106, api, 12, 'Warm up the cache', { author: 'tomasz' }),
+      pullRequest(107, api, 13, 'Improve caching', { author: 'mona' }),
+    );
+    await sync();
+    await seeNotification(
+      'New pull request from tomasz | Warm up the cache | acme/api #12',
+      'https://github.com/acme/api/pull/12',
+    );
+    await until('a flash in the taskbar', async () => (await look(MAIN)).hasFlashed);
+  });
+
+  await step('stops flashing once it is opened, and does not start again while it is in front', async () => {
+    const widget = await prflow.widget();
+    await widget.see('7 open');
+    await widget.click('7 open');
+    await until('PRFlow in front', async () => (await look(MAIN)).isInFront);
+    await pause(1500); // from one flash to the next, it takes about a second
+    assert.ok(!(await look(MAIN)).hasFlashed, 'it stopped');
+
+    github.pullRequests.push(pullRequest(108, api, 14, 'Round the corners', { author: 'priya' }));
+    await sync();
+    await seeNotification(
+      'New pull request from priya | Round the corners | acme/api #14',
+      'https://github.com/acme/api/pull/14',
+    );
+    await pause(300);
+    assert.ok(!(await look(MAIN)).hasFlashed, 'it is in sight already');
+    await prflow.click('Settings', 'app-sidebar');
+  });
+
   await step('connects in the settings as well, and lists what the account can see by now', async () => {
     await prflow.click('Disconnect', 'main');
     await prflow.click('Yes, disconnect', 'main');
@@ -564,6 +644,32 @@ try {
     await prflow.click('Look again', 'main');
     await prflow.see('payroll');
     await prflow.notSee('left out');
+  });
+
+  await step('folds a long list down to what is followed, also from far down in it', async () => {
+    const services = Array.from({ length: 60 }, (_, index) => repository(100 + index, `globex/service-${index + 1}`));
+    github.repositories.push(...services);
+    await prflow.click('Dashboard', 'nav');
+    await prflow.click('Settings', 'app-sidebar');
+    await prflow.see('globex Following 1 of 61');
+    await prflow.notSee('service-');
+
+    const place = () =>
+      prflow.ask(`(() => {
+        const globex = [...document.querySelectorAll('app-repository-box')].find((b) => b.innerText.includes('globex'));
+        const { top, bottom } = globex.getBoundingClientRect();
+        return { top, bottom, header: globex.querySelector('header').getBoundingClientRect().top, window: innerHeight };
+      })()`);
+    await prflow.click('globex', 'main');
+    await prflow.click('service-9', 'main'); // the last one
+    await prflow.see('globex Following 2 of 61');
+    const open = await place();
+    assert.ok(open.top < 0 && open.header === 0, `its header stays in sight: ${JSON.stringify(open)}`);
+    await prflow.click('globex', 'main');
+    await prflow.notSee('service-60');
+    await prflow.see('service-9');
+    const closed = await place();
+    assert.ok(closed.top >= 0 && closed.bottom <= closed.window, `and so does the box: ${JSON.stringify(closed)}`);
   });
 
   await step(
@@ -650,6 +756,7 @@ try {
   process.exitCode = 1;
 } finally {
   prflow?.kill();
+  await desktop.forgetNotifications().catch(() => {});
   desktop.close();
   github.close();
   if (storedCredentials().includes(CREDENTIAL)) {

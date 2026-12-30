@@ -10,7 +10,8 @@ use super::context::AppContext;
 use crate::domain::avatar::AvatarUrls;
 use crate::domain::error::{AppError, ErrorKind, Result};
 use crate::domain::history;
-use crate::domain::pull_request::{PullRequest, PullRequestState};
+use crate::domain::news::NewPullRequest;
+use crate::domain::pull_request::{Answer, PullRequest, PullRequestState, ReviewerKind, answered_requests};
 use crate::domain::repository::RepoRef;
 use crate::infrastructure::github::{Listing, ReviewList};
 use crate::infrastructure::persistence::account;
@@ -36,6 +37,8 @@ pub struct Progress {
 pub struct SyncReport {
     pub synced: usize,
     pub failed: usize,
+    /// Those that were opened since the last time, also when the run ended early.
+    pub new: Vec<NewPullRequest>,
     /// Set when the run ended early because no further repository could have succeeded.
     pub stopped_by: Option<AppError>,
 }
@@ -65,7 +68,7 @@ async fn sync_each(
             total,
             repository: target.repo.to_string(),
         });
-        match sync_repository(ctx, &token, target).await {
+        match sync_repository(ctx, &token, target, &mut report.new).await {
             Ok(()) => {
                 ctx.db.with(|c| account::set_token_rejected(c, false))?;
                 report.synced += 1;
@@ -92,9 +95,15 @@ async fn sync_each(
     Ok(())
 }
 
-/// Every pull request is stored together with its reviews. Until all of them are
-/// in, none is closed and the repository does not count as synced.
-async fn sync_repository(ctx: &AppContext, token: &SecretString, target: &SyncTarget) -> Result<()> {
+/// Every pull request is stored together with its reviews and answers. Until all of them
+/// are in, none is closed and the repository does not count as synced. Adds to `new` what was
+/// opened since the last time.
+async fn sync_repository(
+    ctx: &AppContext,
+    token: &SecretString,
+    target: &SyncTarget,
+    new: &mut Vec<NewPullRequest>,
+) -> Result<()> {
     let now = Utc::now();
     let oldest = now - history::PERIOD;
     let (news, bookmark) = read_lists(ctx, token, target, oldest).await?;
@@ -137,20 +146,32 @@ async fn sync_repository(ctx: &AppContext, token: &SecretString, target: &SyncTa
     let (closed, unknown) = look_up(ctx, token, &repo, left).await?;
     found.extend(closed.into_iter().map(|pr| (pr.id, pr)));
 
+    // GitHub counts up. One that PRFlow does not know in spite of a lower number was only opened again.
+    let latest = known.values().map(|pr| pr.number).max();
+    let is_new = |pr: &&PullRequest| pr.state == PullRequestState::Open && Some(pr.number) > latest;
+
     let found: Vec<PullRequest> = found.into_values().collect();
     for batch in found.chunks(BATCH) {
-        let reviews = changed_reviews(ctx, token, &repo, batch, &known, now).await?;
+        let details = changed_details(ctx, token, &repo, batch, &known, now).await?;
         ctx.db.write(|c| {
             repositories::forget_etags(c, target.id)?;
             for pr in batch {
-                let read = reviews.get(&pr.id);
-                pull_requests::save(c, target.id, pr, read.map(|read| &read.reviews[..]), Utc::now())?;
-                if let Some(read) = read {
-                    avatars::note(c, &read.avatar_urls)?;
+                let details = details.get(&pr.id);
+                let reviews = details.map(|details| &details.reviews.reviews[..]);
+                pull_requests::save(c, target.id, pr, reviews, Utc::now())?;
+                if let Some(details) = details {
+                    pull_requests::save_answers(c, pr.id, &details.answers)?;
+                    avatars::note(c, &details.reviews.avatar_urls)?;
                 }
             }
             Ok(())
         })?;
+        if target.was_synced {
+            new.extend(batch.iter().filter(is_new).map(|pr| NewPullRequest {
+                repository: repo.to_string(),
+                pull_request: pr.clone(),
+            }));
+        }
     }
     ctx.db.write(|c| {
         for id in unknown {
@@ -257,16 +278,22 @@ async fn look_up(
     Ok((closed, unknown))
 }
 
-/// Reviews by pull request id, leaving out pull requests that did not change since we last asked,
+/// What GitHub tells about a pull request besides the lists.
+struct Details {
+    reviews: ReviewList,
+    answers: Vec<Answer>,
+}
+
+/// Details by pull request id, leaving out pull requests that did not change since we last asked,
 /// and those that ended too long ago for anyone to care.
-async fn changed_reviews(
+async fn changed_details(
     ctx: &AppContext,
     token: &SecretString,
     repo: &RepoRef,
     pull_requests: &[PullRequest],
     known: &HashMap<i64, Known>,
     now: DateTime<Utc>,
-) -> Result<HashMap<i64, ReviewList>> {
+) -> Result<HashMap<i64, Details>> {
     let mut requests = Vec::new();
     for pr in pull_requests {
         let known = known.get(&pr.id);
@@ -274,11 +301,32 @@ async fn changed_reviews(
         let ended_long_ago = pr.closed_at.is_some_and(|at| at < now - history::REVIEWED_PERIOD);
         let has_changed = known.and_then(|known| known.reviews_synced_for) != Some(pr.updated_at);
         if has_changed && (was_open || !ended_long_ago) {
-            let (id, number) = (pr.id, pr.number);
-            requests.push(async move { Ok((id, ctx.github.reviews(token, repo, number).await?)) });
+            requests.push(async move {
+                let reviews = ctx.github.reviews(token, repo, pr.number).await?;
+                let answers = answers(ctx, token, repo, pr).await?;
+                Ok((pr.id, Details { reviews, answers }))
+            });
         }
     }
     in_parallel(requests).await
+}
+
+/// Who has answered a request for review with comments. There is nothing to ask for unless the
+/// pull request is open and waits for a person.
+async fn answers(ctx: &AppContext, token: &SecretString, repo: &RepoRef, pr: &PullRequest) -> Result<Vec<Answer>> {
+    let asks_a_person = pr
+        .requested_reviewers
+        .iter()
+        .any(|asked| asked.kind == ReviewerKind::User);
+    if pr.state != PullRequestState::Open || !asks_a_person {
+        return Ok(vec![]);
+    }
+    match ctx.github.events(token, repo, pr.number).await {
+        Ok(events) => Ok(answered_requests(pr, &events)),
+        // Then GitHub's list of requested reviewers has to do. The rest is worth having without it.
+        Err(error) if matches!(error.kind, ErrorKind::Forbidden | ErrorKind::NotFound) => Ok(vec![]),
+        Err(error) => Err(error),
+    }
 }
 
 /// Runs a few requests at a time. The first failure cancels the rest.
@@ -322,7 +370,7 @@ mod tests {
     }
 
     /// Replaces everything GitHub answers: this list of open pull requests, none
-    /// that are closed, and no reviews on any of them.
+    /// that are closed, and neither reviews nor comments on any of them.
     async fn github_has(world: &World, open: Vec<Value>) {
         world.server.reset().await;
         answer_list(world, "open", ok(json!(open)).insert_header("etag", "\"v1\"")).await;
@@ -330,7 +378,7 @@ mod tests {
     }
 
     async fn answer_the_rest_with_nothing(world: &World) {
-        Mock::given(path_regex(r"/pulls$|/reviews$"))
+        Mock::given(path_regex(r"/pulls$|/reviews$|/timeline$"))
             .respond_with(ok(json!([])))
             .with_priority(200)
             .mount(&world.server)
@@ -388,11 +436,12 @@ mod tests {
             .iter()
             .map(|request| {
                 let query: HashMap<_, _> = request.url.query_pairs().collect();
-                let path = request.url.path().rsplit_once("/pulls").unwrap().1;
+                let path = request.url.path();
+                let path = path.rsplit_once("/pulls").or_else(|| path.rsplit_once("/issues"));
                 match (query.get("state"), query.get("page")) {
                     (Some(state), None) => state.to_string(),
                     (Some(state), Some(page)) => format!("{state} {page}"),
-                    _ => path.trim_start_matches('/').to_owned(),
+                    _ => path.unwrap().1.trim_start_matches('/').to_owned(),
                 }
             })
             .collect();
@@ -466,8 +515,7 @@ mod tests {
             report,
             SyncReport {
                 synced: 1,
-                failed: 0,
-                stopped_by: None
+                ..SyncReport::default()
             }
         );
 
@@ -578,6 +626,131 @@ mod tests {
         );
     }
 
+    // Requests that were answered with comments -----------------------------------
+
+    const TIMELINE: &str = "/repos/acme/api/issues/12/timeline";
+
+    fn account(login: &str) -> Value {
+        json!({ "id": 1, "login": login, "type": "User" })
+    }
+
+    fn on(day: u32) -> String {
+        format!("2026-12-{day:02}T09:00:00Z")
+    }
+
+    /// Opened by ana, who asks mona for a review. Mona is the one who is connected.
+    fn asks_mona(day: u32) -> Value {
+        let mut pr = changed_at(12, &on(day));
+        pr["user"] = account("ana");
+        pr["requested_reviewers"] = json!([account("mona")]);
+        pr
+    }
+
+    fn request_to(login: &str, day: u32) -> Value {
+        json!({ "event": "review_requested", "requested_reviewer": account(login), "created_at": on(day) })
+    }
+
+    fn comment_by(login: &str, day: u32) -> Value {
+        json!({ "event": "commented", "user": account(login), "body": "Why?", "created_at": on(day) })
+    }
+
+    /// Whether the pull request waits for mona, and whether for its author.
+    fn waits_for(world: &World) -> (bool, bool) {
+        let items = world.open_items();
+        let asked = items.iter().find(|item| item.number == 12).unwrap();
+        (asked.attention.waiting_for_me, asked.attention.waiting_for_author)
+    }
+
+    #[tokio::test]
+    async fn waits_for_me_until_i_comment_and_again_once_the_author_answers() {
+        let world = World::connected().await;
+        let steps = [
+            (2, request_to("mona", 2), (true, false)),
+            (3, comment_by("mona", 3), (false, true)),
+            (4, comment_by("ana", 4), (true, false)),
+        ];
+        let mut timeline = Vec::new();
+        for (day, step, expected) in steps {
+            timeline.push(step);
+            github_has(&world, vec![asks_mona(day)]).await; // where mona stays on the list, comment or not
+            answer(&world, TIMELINE, ok(json!(timeline))).await;
+            assert_eq!(sync(&world).await.synced, 1);
+            assert_eq!(waits_for(&world), expected, "day {day}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_timeline_is_read_only_where_a_person_is_asked_and_something_changed() {
+        let world = World::connected().await;
+        let mut asks_a_team = pull_request_json(13);
+        asks_a_team["requested_teams"] = json!([{ "id": 3, "name": "Platform", "slug": "platform" }]);
+        let mut merged = merged_json(11, 1);
+        merged["requested_reviewers"] = json!([account("ben")]);
+        github_has(&world, vec![asks_mona(3), asks_a_team.clone(), pull_request_json(14)]).await;
+        github_has_closed(&world, "\"c1\"", vec![vec![merged]]).await;
+        let timeline = json!([request_to("mona", 2), comment_by("mona", 3)]);
+        answer(&world, TIMELINE, ok(timeline)).await;
+        sync(&world).await;
+        let everything = [
+            "11/reviews",
+            "12/reviews",
+            "12/timeline",
+            "13/reviews",
+            "14/reviews",
+            "closed",
+            "open",
+        ];
+        assert_eq!(requested(&world).await, everything);
+
+        let other = changed_at(14, "2026-12-05T09:00:00Z");
+        github_has(&world, vec![asks_mona(3), asks_a_team, other]).await;
+        sync(&world).await;
+        assert_eq!(requested(&world).await, ["14/reviews", "closed", "open"]);
+        assert_eq!(waits_for(&world), (false, true), "the answer is kept");
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_forgotten_once_nobody_is_asked_any_more() {
+        let world = World::connected().await;
+        github_has(&world, vec![asks_mona(3)]).await;
+        let timeline = json!([request_to("mona", 2), comment_by("mona", 3)]);
+        answer(&world, TIMELINE, ok(timeline)).await;
+        sync(&world).await;
+        assert_eq!(world.count("SELECT count(*) FROM answered_requests"), 1);
+
+        let mut withdrawn = asks_mona(4);
+        withdrawn["requested_reviewers"] = json!([]);
+        github_has(&world, vec![withdrawn]).await;
+        sync(&world).await;
+        assert_eq!(world.count("SELECT count(*) FROM answered_requests"), 0);
+        assert_eq!(world.open_items()[0].review_status, ReviewStatus::Pending);
+    }
+
+    #[tokio::test]
+    async fn without_access_to_the_timeline_githubs_list_counts() {
+        for status in [403, 404] {
+            let world = World::connected().await;
+            github_has(&world, vec![asks_mona(3)]).await;
+            answer(&world, TIMELINE, ResponseTemplate::new(status)).await;
+            assert_eq!(sync(&world).await.synced, 1, "{status}");
+            assert_eq!(waits_for(&world), (true, false), "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn trouble_with_the_timeline_is_made_up_for_by_the_next_sync() {
+        let world = World::connected().await;
+        github_has(&world, vec![asks_mona(3)]).await;
+        answer(&world, TIMELINE, ResponseTemplate::new(503)).await;
+        assert_eq!(sync(&world).await.failed, 1);
+
+        github_has(&world, vec![asks_mona(3)]).await;
+        let timeline = json!([request_to("mona", 2), comment_by("mona", 3)]);
+        answer(&world, TIMELINE, ok(timeline)).await;
+        assert_eq!(sync(&world).await.synced, 1);
+        assert_eq!(waits_for(&world), (false, true));
+    }
+
     // Pull requests that leave the open list -------------------------------------
 
     #[tokio::test]
@@ -660,8 +833,7 @@ mod tests {
             report,
             SyncReport {
                 synced: 1,
-                failed: 0,
-                stopped_by: None
+                ..SyncReport::default()
             }
         );
         assert!(world.open_items().is_empty());
@@ -927,6 +1099,78 @@ mod tests {
         assert_annotated(&world.open_items()[0]);
     }
 
+    // What is new --------------------------------------------------------------
+
+    /// The numbers of those that the next sync reports as new.
+    async fn new_ones(world: &World) -> Vec<i64> {
+        let new = sync(world).await.new;
+        new.iter().map(|new| new.pull_request.number).collect()
+    }
+
+    #[tokio::test]
+    async fn reports_what_was_opened_since_the_last_time() {
+        let world = World::connected().await;
+        github_has(&world, vec![pull_request_json(12)]).await;
+        assert_eq!(
+            new_ones(&world).await,
+            [0; 0],
+            "it was there before the repository was selected"
+        );
+
+        let later = vec![pull_request_json(12), pull_request_json(13)];
+        github_has(&world, later).await;
+        let new = sync(&world).await.new;
+        assert_eq!(new.len(), 1);
+        assert_eq!(new[0].repository, "acme/api");
+        assert_eq!(new[0].pull_request.title, "Pull request 13");
+        assert_eq!(new_ones(&world).await, [0; 0], "only once");
+    }
+
+    #[tokio::test]
+    async fn the_first_one_ever_in_a_repository_is_new() {
+        let world = World::connected().await;
+        github_has(&world, vec![]).await;
+        sync(&world).await;
+        github_has(&world, vec![pull_request_json(1)]).await;
+        assert_eq!(new_ones(&world).await, [1]);
+    }
+
+    #[tokio::test]
+    async fn one_that_was_opened_again_or_is_over_already_is_not_new() {
+        let world = World::connected().await;
+        github_has(&world, vec![pull_request_json(12)]).await;
+        sync(&world).await;
+
+        // 11 was closed long before PRFlow looked for the first time.
+        github_has(&world, vec![pull_request_json(11), pull_request_json(12)]).await;
+        github_has_closed(&world, "\"c1\"", vec![vec![merged_json(13, 1)]]).await;
+        assert_eq!(new_ones(&world).await, [0; 0]);
+        assert_eq!(numbers(&world.open_items()), [11, 12]);
+    }
+
+    #[tokio::test]
+    async fn new_ones_are_reported_once_even_when_the_sync_is_interrupted() {
+        let world = World::connected().await;
+        github_has(&world, vec![]).await;
+        sync(&world).await;
+
+        let last = BATCH as i64 + 1;
+        let everything: Vec<Value> = (1..=last).map(pull_request_json).collect();
+        github_has(&world, everything.clone()).await;
+        Mock::given(path(format!("/repos/acme/api/pulls/{last}/reviews")))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&world.server)
+            .await;
+        assert_eq!(
+            new_ones(&world).await,
+            (1..last).collect::<Vec<_>>(),
+            "those that are stored"
+        );
+
+        github_has(&world, everything).await;
+        assert_eq!(new_ones(&world).await, [last], "the rest");
+    }
+
     // Failures -----------------------------------------------------------------
 
     #[tokio::test]
@@ -947,7 +1191,7 @@ mod tests {
             SyncReport {
                 synced: 1,
                 failed: 1,
-                stopped_by: None
+                ..SyncReport::default()
             }
         );
         assert_eq!(numbers(&world.open_items()), [12]);

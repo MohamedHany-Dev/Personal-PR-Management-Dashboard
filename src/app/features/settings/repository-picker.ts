@@ -1,18 +1,16 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, effect, inject, output, signal, untracked } from '@angular/core';
 
-import { AccessibleRepository, MonitoredRepository } from '../../core/models';
 import { ConnectionStore } from '../../core/stores/connection.store';
 import { RepositoryStore } from '../../core/stores/repositories.store';
 import { count } from '../../core/text';
 import { Icon } from '../../shared/icon';
-
-type Item = AccessibleRepository & { monitored: MonitoredRepository | undefined };
+import { FEW, Item, RepositoryBox } from './repository-box';
 
 /** Ticks the repositories to follow: one by one, per owner, or all at once. */
 @Component({
   selector: 'app-repository-picker',
-  imports: [Icon, NgTemplateOutlet],
+  imports: [Icon, NgTemplateOutlet, RepositoryBox],
   templateUrl: './repository-picker.html',
   styleUrl: './repository-picker.css',
 })
@@ -25,6 +23,9 @@ export class RepositoryPicker {
   protected readonly isConnected = computed(() => this.account.connection().isConnected);
   protected readonly tokenKind = computed(() => this.account.connection().tokenKind);
   protected readonly query = signal('');
+  protected readonly search = computed(() => this.query().trim().toLowerCase());
+  /** The boxes that were opened or closed by hand, by owner. */
+  private readonly boxes = signal<ReadonlyMap<string, boolean>>(new Map());
 
   /** What GitHub lists, and what is followed although GitHub does not list it any more. */
   private readonly all = computed<Item[]>(() => {
@@ -35,10 +36,9 @@ export class RepositoryPicker {
     return [...listed, ...others.map((r) => ({ ...r, isArchived: false, monitored: r }))];
   });
 
-  protected readonly shown = computed(() => {
-    const query = this.query().trim().toLowerCase();
-    return this.all().filter((r) => `${r.owner}/${r.name}`.toLowerCase().includes(query));
-  });
+  protected readonly shown = computed(() =>
+    this.all().filter((r) => `${r.owner}/${r.name}`.toLowerCase().includes(this.search())),
+  );
 
   protected readonly owners = computed(() => {
     const owners = new Map<string, Item[]>();
@@ -58,6 +58,15 @@ export class RepositoryPicker {
     effect(() => {
       if (this.isConnected()) untracked(() => void this.store.loadAccessible());
     });
+  }
+
+  /** In a long list, what is followed would be hard to find among everything else. */
+  protected isOpen(owner: string): boolean {
+    return this.boxes().get(owner) ?? this.all().length <= FEW;
+  }
+
+  protected setOpen(owner: string, isOpen: boolean) {
+    this.boxes.update((boxes) => new Map(boxes).set(owner, isOpen));
   }
 
   /** Nothing can change in an archived repository, so selecting many leaves them out. */
@@ -87,8 +96,8 @@ export class RepositoryPicker {
     );
   }
 
-  protected async toggle(item: Item, box: HTMLInputElement) {
-    await this.store.setMonitored([item], box.checked);
-    box.checked = this.store.isMonitored(item.id); // saving may have failed
+  protected selectOrClear(items: readonly Item[]) {
+    if (this.areAllSelected(items)) this.clear(items);
+    else this.select(items);
   }
 }

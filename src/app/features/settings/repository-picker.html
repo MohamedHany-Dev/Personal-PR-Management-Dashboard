@@ -10,11 +10,11 @@
   />
   @if (selectable(shown()).length && !areAllSelected(shown())) {
     <button type="button" class="button" (click)="select(shown())">
-      {{ query() ? 'Select ' + selectable(shown()).length + ' found' : 'Select all ' + selectable(shown()).length }}
+      {{ search() ? 'Select ' + selectable(shown()).length + ' found' : 'Select all ' + selectable(shown()).length }}
     </button>
   }
   @if (isAnySelected(shown())) {
-    <button type="button" class="button" (click)="clear(shown())">{{ query() ? 'Clear found' : 'Clear all' }}</button>
+    <button type="button" class="button" (click)="clear(shown())">{{ search() ? 'Clear found' : 'Clear all' }}</button>
   }
 </div>
 
@@ -87,44 +87,22 @@
 </ng-template>
 
 @for (owner of owners(); track owner.name) {
-  <div class="owner">
-    <h3>{{ owner.name }}</h3>
-    @if (owner.items.length > 1 && !query()) {
-      @if (areAllSelected(owner.items)) {
-        <button type="button" (click)="clear(owner.items)">
-          Clear all<span class="visually-hidden"> in {{ owner.name }}</span>
-        </button>
-      } @else {
-        <button type="button" (click)="select(owner.items)">
-          Select all<span class="visually-hidden"> in {{ owner.name }}</span>
-        </button>
-      }
+  <app-repository-box
+    [owner]="owner.name"
+    [items]="owner.items"
+    [areFound]="!!search()"
+    [isOpen]="isOpen(owner.name)"
+    (isOpenChange)="setOpen(owner.name, $event)"
+  >
+    @if (selectable(owner.items).length > 1 && !search()) {
+      <button type="button" class="action" (click)="selectOrClear(owner.items)">
+        {{ areAllSelected(owner.items) ? 'Clear all' : 'Select all'
+        }}<span class="visually-hidden"> in {{ owner.name }}</span>
+      </button>
     }
-  </div>
-  <ul>
-    @for (item of owner.items; track item.id) {
-      <li>
-        <label>
-          <input #box type="checkbox" [checked]="item.monitored" (change)="toggle(item, box)" />
-          <span>{{ item.name }}</span>
-          @if (item.isPrivate) {
-            <app-icon name="lock" title="Private" />
-          }
-          @if (item.isArchived) {
-            &ngsp;<span class="faint">Archived</span>
-          }
-          @if (item.monitored?.openPullRequests; as open) {
-            &ngsp;<span class="faint">{{ open }} open</span>
-          }
-        </label>
-        @if (item.monitored?.error; as error) {
-          <p class="problem"><app-icon name="warning" />{{ error.message }}</p>
-        }
-      </li>
-    }
-  </ul>
+  </app-repository-box>
 } @empty {
-  @if (query()) {
+  @if (search()) {
     <p class="faint">No repository by that name.</p>
   } @else if (!isConnected()) {
     <p class="faint">Connect GitHub to see your repositories.</p>

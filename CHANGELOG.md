@@ -1,5 +1,14 @@
 # Changes
 
+## Not released yet
+
+- PRFlow tells you when others open a pull request. Windows shows a notification, and PRFlow flashes in the taskbar. Click the notification to open the pull request on GitHub. If several are new at once, one notification tells about all of them. To do without this, switch it off in the settings, under **Notifications**.
+- The long list of repositories in the settings is folded. Each organization has a box of its own, with a small card for each repository. A closed box shows only what you follow, and first of all what could not be synced. Click its header to see the rest. The search looks into closed boxes too. With 12 repositories or fewer, all boxes start open.
+- A repository that you untick in a closed box stays there until you open the box or leave the page, so a slip is quickly undone.
+- Fixed: a pull request stayed in "Waiting for me" after you had answered with comments. GitHub takes you off its list of reviewers only when you submit a review, and PRFlow went by that list. Now the pull request waits for its author once you have commented. It comes back to you when the author answers, pushes a commit or asks you again. The same goes for every other reviewer.
+
+The first start after the update changes the database, and saves a copy first: `prflow.v5.bak.db`. Earlier versions cannot open it any more after that.
+
 ## 0.4.0
 
 - A new look, dark from the start: deeper colours, and an icon with every number and heading. The widget has it too. After the update it is dark even if you had left it at "Same as Windows". You can change that in the settings, under **Appearance**.

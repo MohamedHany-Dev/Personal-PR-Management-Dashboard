@@ -21,13 +21,16 @@ export function openDesktop() {
     return answer.isGone ? null : answer;
   };
   return {
-    /** Where the window is, in pixels and without its shadow, and how it is shown. */
+    /** Where the window is, in pixels and without its shadow, how it is shown, and whether it flashed since the last look. */
     look: (process, title) => ask(process, title),
     /** 'minimize', 'restore' or 'close', as the window's own buttons do it. */
     command: (process, title, name) => ask(process, title, { do: name }),
     /** Presses the real mouse at a place in the window and moves it. Without a distance, this is a click. */
     mouse: (process, title, { x, y }, [dx, dy] = [0, 0]) =>
       ask(process, title, { do: 'mouse', x: Math.round(x), y: Math.round(y), dx, dy }),
+    /** What PRFlow has in Windows' notification center: the words of each, and where a click leads. */
+    notifications: async () => (await ask(null, null, { do: 'notifications' })).notifications,
+    forgetNotifications: () => ask(null, null, { do: 'forget' }),
     close: () => shell.stdin.end(),
   };
 }

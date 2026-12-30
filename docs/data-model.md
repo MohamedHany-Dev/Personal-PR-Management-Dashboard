@@ -8,25 +8,27 @@ erDiagram
     monitored_repositories ||--o{ pull_requests : has
     pull_requests ||--o{ github_labels : "labels on GitHub"
     pull_requests ||--o{ requested_reviewers : asks
+    pull_requests ||--o{ answered_requests : "answered with comments"
     pull_requests ||--o{ pull_request_reviews : got
     pull_requests ||--o| pull_request_metadata : "your part"
     pull_requests ||--o{ pull_request_labels : "your labels"
     local_labels ||--o{ pull_request_labels : ""
 ```
 
-| Table                                 | What is in it                                                                                                          | Written by       |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| `monitored_repositories`              | The repositories you chose. One you deselect stays, switched off, so your notes are there again if you select it later | You              |
-| `sync_state`                          | When each repository was last synced, what went wrong, and how far its merged and closed ones were read                | Sync             |
-| `pull_requests`                       | All open pull requests, and those that ended since 12 weeks before the first sync                                      | Sync             |
-| `github_labels`                       | The labels each pull request has on GitHub                                                                             | Sync             |
-| `requested_reviewers`                 | People and teams who were asked to review                                                                              | Sync             |
-| `pull_request_reviews`                | The reviews                                                                                                            | Sync             |
-| `avatars`                             | The pictures of people, and where GitHub has them. They stay after a pull request closes, for the recent activity      | Sync             |
-| `pull_request_metadata`               | Priority, notes, blocked reason, follow-up                                                                             | You              |
-| `local_labels`, `pull_request_labels` | Your labels, and what they are on                                                                                      | You              |
-| `github_account`                      | Who is connected, and whether GitHub still accepts the token. One row                                                  | Connecting, sync |
-| `app_settings`                        | Sync interval, days until stale, theme, whether the widget is shown, and where you left it. One row                    | You              |
+| Table                                 | What is in it                                                                                                                                | Written by       |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `monitored_repositories`              | The repositories you chose. One you deselect stays, switched off, so your notes are there again if you select it later                       | You              |
+| `sync_state`                          | When each repository was last synced, what went wrong, and how far its merged and closed ones were read                                      | Sync             |
+| `pull_requests`                       | All open pull requests, and those that ended since 12 weeks before the first sync                                                            | Sync             |
+| `github_labels`                       | The labels each pull request has on GitHub                                                                                                   | Sync             |
+| `requested_reviewers`                 | People and teams who were asked to review                                                                                                    | Sync             |
+| `answered_requests`                   | Who of those people has answered with comments, without submitting a review                                                                  | Sync             |
+| `pull_request_reviews`                | The reviews                                                                                                                                  | Sync             |
+| `avatars`                             | The pictures of people, and where GitHub has them. They stay after a pull request closes, for the recent activity                            | Sync             |
+| `pull_request_metadata`               | Priority, notes, blocked reason, follow-up                                                                                                   | You              |
+| `local_labels`, `pull_request_labels` | Your labels, and what they are on                                                                                                            | You              |
+| `github_account`                      | Who is connected, and whether GitHub still accepts the token. One row                                                                        | Connecting, sync |
+| `app_settings`                        | Sync interval, days until stale, theme, whether to tell about new pull requests, whether the widget is shown, and where you left it. One row | You              |
 
 Pull requests and repositories have GitHub's own ids as keys, so a renamed repository keeps its data. Times are UTC, as text.
 
@@ -37,6 +39,11 @@ A pull request that carries your notes or your own labels cannot be deleted: the
 `domain/pull_request.rs` works these out each time, so they always fit the data.
 
 **Where a reviewer stands.** The latest approval, request for changes or dismissal counts. A later comment does not take it back, but being asked again does. The author's own reviews are replies and do not count.
+
+**An answer without a review.** GitHub takes reviewers off its list once they submit a review. Those who only write comments stay on it, although it is not their turn any more. So for each person who is asked, PRFlow looks at the last step in the conversation:
+
+- If it was their own comment, they have answered. That counts like a review that only comments. PRFlow cannot tell what a comment means, so every one counts.
+- They are asked again once the author writes something, asks for another review or ends the draft, and once there is a new commit. A commit that only merges another branch does not count.
 
 **Review status**, the first that fits:
 
@@ -49,11 +56,11 @@ A pull request that carries your notes or your own labels cannot be deleted: the
 
 **Who it waits for.** A draft waits for nobody.
 
-| Waits for | When                                                                   |
-| --------- | ---------------------------------------------------------------------- |
-| Review    | The review is pending, or someone commented and others are still asked |
-| Author    | Changes were requested, or someone commented and nobody else is asked  |
-| You       | You are asked to review, or it is yours and waits for its author       |
+| Waits for | When                                                                                   |
+| --------- | -------------------------------------------------------------------------------------- |
+| Review    | The review is pending, or someone commented and others are still asked                 |
+| Author    | Changes were requested, or someone commented and nobody else is asked                  |
+| You       | You are asked to review and have not answered, or it is yours and waits for its author |
 
 A request to a team does not count as a request to you, because GitHub does not tell a read-only token who belongs to a team.
 

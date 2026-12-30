@@ -10,6 +10,7 @@ PRFlow is a Windows app that brings the open pull requests of all your GitHub re
 - **Your own layer on top**: priority, labels of your own, notes, why something is blocked, and when to come back to it. A sync never changes any of it.
 - **Works offline.** What was synced stays readable, and your own part stays editable.
 - **Stays in sight.** Minimize PRFlow, and a small widget keeps your numbers on top of your other windows.
+- **Tells you about new ones.** When others open a pull request, Windows shows a notification and PRFlow flashes in the taskbar.
 
 ![Everything one person has open, from three repositories](docs/images/person.png)
 
@@ -22,6 +23,16 @@ It appears when you minimize PRFlow and goes when you open it again.
 - Drag it wherever you like, also by a number. It remembers its place.
 - Click a number to open that list in PRFlow.
 - The ✕ closes it until the next time you minimize PRFlow. To do without it, switch it off under **Appearance** in the settings.
+
+## Notifications
+
+PRFlow looks for new pull requests with every sync, as long as it is open or minimized. What was opened while it was closed, it tells at the next start.
+
+- Click the notification to open the pull request on GitHub. That also works later, from the notification center of Windows.
+- If several are new at once, one notification tells about all of them. A click opens GitHub's list for their repositories, with the newest first.
+- PRFlow's button in the taskbar flashes a few times. It stays lit until you open PRFlow.
+- Your own are left out, and so is what was there before you chose a repository.
+- To do without the notifications and the flashing, switch them off under **Notifications** in the settings.
 
 ## Install
 
@@ -44,7 +55,7 @@ On its first start, PRFlow asks whose repositories you want to see. That decides
 
 PRFlow opens GitHub's page for the right kind, with everything else filled in.
 
-Then choose the repositories to follow: one by one, per owner, or all at once.
+Then choose the repositories to follow: one by one, per owner, or all at once. When there are many, each owner has a closed box that shows only what you follow. Click its header to see the rest, or search.
 
 ### An organization is missing
 
@@ -94,7 +105,7 @@ Run `npm install` once. After that:
 | `npm run e2e:build`, then `npm run e2e` | Tests the real app from end to end, against a made-up GitHub                                             |
 | `npm run tauri build`                   | Builds the installer, in `src-tauri/target/release/bundle/nsis`                                          |
 
-The end-to-end test takes the mouse three times, for the widget. Leave it alone for the minute the test takes, or it stops.
+The end-to-end test takes the mouse three times, for the widget. Leave it alone for the minute the test takes, or it stops. It also puts a few notifications into the notification center, and takes them back.
 
 - [How PRFlow is built](docs/architecture.md)
 - [What it stores](docs/data-model.md)

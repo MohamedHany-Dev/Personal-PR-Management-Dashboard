@@ -1,0 +1,148 @@
+:host {
+  position: relative;
+  display: block;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: clip; /* unlike "hidden", this lets the header stick */
+  isolation: isolate; /* keeps the header below whatever else sticks to the edges of the page */
+}
+
+/* Stays in sight while a long box is scrolled, so that it can be closed from anywhere. */
+header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 13px;
+  background: var(--surface);
+}
+
+header:has(h3 button:enabled:hover) {
+  background: var(--surface-hover);
+}
+
+h3 {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+
+h3 button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+h3 button:disabled {
+  color: inherit;
+}
+
+h3 button:focus-visible {
+  outline-offset: -3px;
+  border-radius: var(--radius);
+}
+
+h3 app-icon {
+  color: var(--ink-faint);
+  transition: rotate 120ms;
+}
+
+h3 button[aria-expanded='false'] app-icon {
+  rotate: -90deg;
+}
+
+h3 button:disabled app-icon {
+  visibility: hidden;
+}
+
+strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.faint {
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+
+li {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--page);
+}
+
+li:hover {
+  border-color: var(--line-strong);
+}
+
+.followed {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: var(--surface-selected);
+}
+
+.followed .faint {
+  color: var(--ink-soft);
+}
+
+label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+label app-icon {
+  color: var(--ink-faint);
+  --icon-size: 13px;
+}
+
+li:has(.problem) {
+  grid-column: 1 / -1;
+  border-color: var(--danger-line);
+  background: var(--danger-ground);
+}
+
+.problem {
+  display: flex;
+  gap: 8px;
+  padding: 0 9px 7px 32px;
+  color: var(--danger);
+  --icon-size: 14px;
+}
+
+.more {
+  border: 1px dashed var(--line-strong);
+  background: none;
+}
+
+.more button {
+  padding: 5px 9px;
+  border: 0;
+  background: none;
+  color: var(--link);
+}

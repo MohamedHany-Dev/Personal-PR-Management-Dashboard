@@ -234,6 +234,109 @@ describe('the repositories', () => {
   });
 });
 
+describe('many repositories', () => {
+  const services = Array.from({ length: 20 }, (_, index) => `service-${index + 1}`);
+  function withMany(backend: FakeBackend) {
+    backend.accessible = [
+      ...services.map((name, index) => repository(index + 1, 'acme', name)),
+      repository(21, 'labs', 'tools'),
+      repository(22, 'labs', 'attic', true),
+    ];
+    backend.monitored = monitored('acme/service-1', 'acme/service-2', 'acme/service-3');
+  }
+
+  const box = (app: AppDriver, owner: string) => app.region(owner)!;
+  const header = (app: AppDriver, owner: string) => app.button(new RegExp(`^${owner}`));
+  const cards = (app: AppDriver, owner: string) => [...box(app, owner).querySelectorAll('label')].map(text);
+
+  it('lie in a closed box per owner, which shows only those that are followed', async () => {
+    const app = await AppDriver.open('/settings', withMany);
+    expect(text(box(app, 'acme'))).toContain('Following 3 of 20');
+    expect(cards(app, 'acme')).toEqual(['service-1', 'service-2', 'service-3']);
+    expect(text(box(app, 'labs'))).toContain('2 repositories');
+    expect(cards(app, 'labs')).toEqual([]);
+  });
+
+  it('are all there while their box is open', async () => {
+    const app = await AppDriver.open('/settings', withMany);
+    expect(header(app, 'acme').getAttribute('aria-expanded')).toBe('false');
+    await app.click(header(app, 'acme'));
+    expect(header(app, 'acme').getAttribute('aria-expanded')).toBe('true');
+    expect(cards(app, 'acme')).toHaveLength(20);
+    expect(cards(app, 'labs')).toEqual([]);
+
+    await app.click(app.field('service-7'));
+    await app.click(app.field('service-1'));
+    await app.click(header(app, 'acme'));
+    expect(cards(app, 'acme')).toEqual(['service-2', 'service-3', 'service-7']);
+  });
+
+  it('stay in a closed box when they are unticked, so that a slip can be undone', async () => {
+    const app = await AppDriver.open('/settings', withMany);
+    await app.click(app.field('service-2'));
+    expect(chosen(app)).toEqual([1, 3]);
+    expect(app.field('service-2').checked).toBe(false);
+    await app.click(app.field('service-2'));
+    expect(chosen(app)).toEqual([1, 2, 3]);
+
+    await app.click(app.button('Clear all'));
+    expect(chosen(app)).toEqual([]);
+    expect(cards(app, 'acme')).toEqual(['service-1', 'service-2', 'service-3']);
+  });
+
+  it('never make a closed box long, and those with a problem come first', async () => {
+    const app = await AppDriver.open('/settings', (backend) => {
+      withMany(backend);
+      backend.monitored = monitored(...services.map((name) => `acme/${name}`));
+      backend.monitored[8].error = { kind: 'forbidden', message: 'The token has no access.', retryAt: null };
+    });
+    expect(cards(app, 'acme')).toHaveLength(11);
+    expect(cards(app, 'acme')[0]).toBe('service-9');
+    expect(text(box(app, 'acme'))).toContain('The token has no access.');
+
+    await app.click(app.button('9 more in acme'));
+    expect(cards(app, 'acme')).toHaveLength(20);
+    expect(document.activeElement).toBe(header(app, 'acme'));
+  });
+
+  it('are found in closed boxes as well, which are as before after the search', async () => {
+    const app = await AppDriver.open('/settings', withMany);
+    await app.click(header(app, 'acme'));
+    await app.type(app.field('Find a repository'), 'labs/');
+    expect(app.region('acme')).toBeNull();
+    expect(text(box(app, 'labs'))).toContain('2 found');
+    expect(cards(app, 'labs')).toEqual(['attic Archived', 'tools']);
+
+    await app.type(app.field('Find a repository'), '');
+    expect(cards(app, 'labs')).toEqual([]);
+    expect(cards(app, 'acme')).toHaveLength(20);
+  });
+
+  it('need no opening where they are all in sight', async () => {
+    const app = await AppDriver.open('/settings', (backend) => {
+      withMany(backend);
+      backend.accessible.pop();
+      backend.monitored.push({ ...backend.monitored[0], id: 21, owner: 'labs', name: 'tools' });
+    });
+    expect(cards(app, 'labs')).toEqual(['tools']);
+    expect(header(app, 'labs').disabled).toBe(true);
+    expect(header(app, 'acme').disabled).toBe(false);
+  });
+
+  it('start in open boxes when there are only a few', async () => {
+    const app = await AppDriver.open('/settings', connected);
+    expect(cards(app, 'acme')).toEqual(['api', 'web']);
+    expect(cards(app, 'labs')).toEqual(['attic Archived', 'tools']);
+
+    await app.click(app.field('web'));
+    expect(header(app, 'acme').disabled).toBe(true); // both are followed, so there is nothing to put away
+    await app.click(app.field('web'));
+    expect(header(app, 'acme').disabled).toBe(false);
+    await app.click(header(app, 'acme'));
+    expect(cards(app, 'acme')).toEqual(['api']);
+  });
+});
+
 describe('an organization that is missing from the repositories', () => {
   const picker = (app: AppDriver) => app.region('Repositories')!;
   const payroll = repository(5, 'initech', 'payroll');
@@ -394,20 +497,28 @@ describe('the other settings', () => {
       staleAfterDays: 14,
       theme: 'dark',
       showWidget: true,
+      announceNew: true,
     });
   });
 
-  it('can do without the widget', async () => {
+  const SWITCHES = [
+    ['showWidget', 'Show a widget with your numbers while PRFlow is minimized'],
+    ['announceNew', 'Tell me when others open a pull request'],
+  ] as const;
+
+  it.each(SWITCHES)('can switch %s off, and on again', async (setting, name) => {
     const app = await AppDriver.open('/settings', connected);
-    const box = app.field('Show a widget with your numbers while PRFlow is minimized');
+    const box = app.field(name);
     expect(box.checked).toBe(true);
     await app.click(box);
-    expect(app.backend.preferences.showWidget).toBe(false);
+    expect(app.backend.preferences[setting]).toBe(false);
+    await app.click(box);
+    expect(app.backend.preferences[setting]).toBe(true);
   });
 
-  it('keep the widget when a change cannot be saved', async () => {
+  it.each(SWITCHES)('keep %s when a change cannot be saved', async (_, name) => {
     const app = await AppDriver.open('/settings', connected);
-    const box = app.field('Show a widget with your numbers while PRFlow is minimized');
+    const box = app.field(name);
     app.backend.failNextWith = { kind: 'storage', message: 'The disk is full.', retryAt: null };
     await app.click(box);
     expect(box.checked).toBe(true);

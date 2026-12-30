@@ -79,9 +79,9 @@ export class SettingsPage {
     void this.store.update({ theme });
   }
 
-  protected async setWidget(box: HTMLInputElement) {
-    await this.store.update({ showWidget: box.checked });
-    box.checked = this.settings().showWidget; // saving may have failed
+  protected async toggle(setting: 'announceNew' | 'showWidget', box: HTMLInputElement) {
+    await this.store.update({ [setting]: box.checked });
+    box.checked = this.settings()[setting]; // saving may have failed
   }
 
   protected setStaleAfter(field: HTMLInputElement) {

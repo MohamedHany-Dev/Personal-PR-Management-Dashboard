@@ -52,7 +52,7 @@ export const PR_VIEWS: readonly PrView[] = [
   {
     id: 'my-turn',
     title: 'Waiting for me',
-    description: 'You were asked to review, or your own pull request needs your answer.',
+    description: 'You were asked to review and have not answered yet, or your own pull request needs your answer.',
     empty: 'Nothing is waiting for you.',
     matches: (pr) => pr.attention.waitingForMe,
   },

@@ -22,6 +22,8 @@ pub struct RepositorySelection {
 pub struct SyncTarget {
     pub id: i64,
     pub repo: RepoRef,
+    /// What is there at the first sync was there before the user chose the repository.
+    pub was_synced: bool,
     pub bookmark: Bookmark,
 }
 
@@ -97,7 +99,8 @@ pub fn list_monitored(c: &Connection) -> Result<Vec<MonitoredRepository>> {
 
 pub fn sync_targets(c: &Connection) -> Result<Vec<SyncTarget>> {
     let mut statement = c.prepare(
-        "SELECT r.id, r.owner, r.name, s.etag, s.closed_etag, s.closed_read_to
+        "SELECT r.id, r.owner, r.name, s.last_success_at IS NOT NULL AS was_synced,
+                s.etag, s.closed_etag, s.closed_read_to
          FROM monitored_repositories r LEFT JOIN sync_state s ON s.repository_id = r.id
          WHERE r.is_enabled = 1
          ORDER BY r.full_name COLLATE NOCASE",
@@ -109,6 +112,7 @@ pub fn sync_targets(c: &Connection) -> Result<Vec<SyncTarget>> {
         targets.push(SyncTarget {
             id: row.get("id")?,
             repo,
+            was_synced: row.get("was_synced")?,
             bookmark: Bookmark {
                 etag: row.get("etag")?,
                 closed_etag: row.get("closed_etag")?,

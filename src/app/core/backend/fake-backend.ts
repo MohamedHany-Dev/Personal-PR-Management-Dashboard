@@ -40,7 +40,13 @@ export class FakeBackend extends Backend {
   organizationsLeftOut = 0;
   monitored: MonitoredRepository[] = [];
   labelList: Label[] = [];
-  preferences: Settings = { syncIntervalMinutes: 10, staleAfterDays: 7, theme: 'dark', showWidget: true };
+  preferences: Settings = {
+    syncIntervalMinutes: 10,
+    staleAfterDays: 7,
+    theme: 'dark',
+    showWidget: true,
+    announceNew: true,
+  };
   status: SyncStatus = {
     isRunning: false,
     done: 0,

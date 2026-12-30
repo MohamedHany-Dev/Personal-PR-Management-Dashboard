@@ -16,6 +16,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0003_widget.sql"),
     include_str!("../../../migrations/0004_avatars.sql"),
     include_str!("../../../migrations/0005_history.sql"),
+    include_str!("../../../migrations/0006_answers.sql"),
+    include_str!("../../../migrations/0007_notifications.sql"),
 ];
 
 pub struct Database {
@@ -283,6 +285,26 @@ mod tests {
     }
 
     #[test]
+    fn settings_from_before_the_notifications_are_kept_and_they_are_switched_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("prflow.db");
+        let before = Database::open_with(&path, &MIGRATIONS[..6]).unwrap();
+        before
+            .with(|c| {
+                c.execute_batch("UPDATE app_settings SET sync_interval_minutes = 30, show_widget = 0")?;
+                Ok(())
+            })
+            .unwrap();
+        drop(before);
+
+        let after = Database::open(&path).unwrap();
+        let settings = after.with(|c| settings::load(c)).unwrap();
+        assert_eq!((settings.sync_interval_minutes, settings.show_widget), (30, false));
+        assert!(settings.announce_new);
+        assert!(folder.path().join("prflow.v6.bak.db").exists());
+    }
+
+    #[test]
     fn data_from_before_the_pictures_is_kept_and_asked_for_again() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("prflow.db");
@@ -337,7 +359,7 @@ mod tests {
             .unwrap();
         drop(before);
 
-        let after = Database::open(&path).unwrap();
+        let after = Database::open_with(&path, &MIGRATIONS[..5]).unwrap();
         let targets = after.with(|c| repositories::sync_targets(c)).unwrap();
         let expected = Bookmark {
             etag: Some("v1".into()),
@@ -360,6 +382,51 @@ mod tests {
             let settings = Database::open(&path).unwrap().with(|c| settings::load(c)).unwrap();
             assert_eq!(settings.theme, after, "{before}");
         }
+    }
+
+    #[test]
+    fn data_from_before_the_answers_is_kept_and_open_requests_are_asked_about_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("prflow.db");
+        let before = Database::open_with(&path, &MIGRATIONS[..5]).unwrap();
+        before
+            .with(|c| {
+                c.execute_batch(
+                    "INSERT INTO monitored_repositories (id, owner, name, is_private, is_enabled, added_at) VALUES (1, 'acme', 'api', 0, 1, 'x');
+                     INSERT INTO sync_state (repository_id, last_success_at, etag, closed_etag) VALUES (1, '2026-12-01T00:00:00Z', 'v1', 'c1');
+                     INSERT INTO pull_requests (github_id, repository_id, number, title, html_url, state, is_draft, created_at, updated_at, head_branch, base_branch, last_synced_at, reviews_synced_for)
+                         VALUES (5, 1, 12, 't', 'u', 'open', 0, 'x', 'x', 'h', 'b', 'x', 'x'),
+                                (6, 1, 13, 't', 'u', 'open', 0, 'x', 'x', 'h', 'b', 'x', 'x'),
+                                (7, 1, 14, 't', 'u', 'merged', 0, 'x', 'x', 'h', 'b', 'x', 'x');
+                     INSERT INTO requested_reviewers (pull_request_id, kind, login) VALUES (5, 'user', 'ana'), (6, 'team', 'Platform'), (7, 'user', 'ana');
+                     INSERT INTO pull_request_metadata (pull_request_id, notes, updated_at) VALUES (5, 'mine', 'x');",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        drop(before);
+
+        let after = Database::open(&path).unwrap();
+        for (expected, what) in [
+            (0, "sync_state WHERE etag IS NOT NULL"),
+            (
+                1,
+                "sync_state WHERE closed_etag = 'c1' AND last_success_at LIKE '2026%'",
+            ),
+            // Only where an open pull request asks a person can there be an answer.
+            (1, "pull_requests WHERE reviews_synced_for IS NULL AND github_id = 5"),
+            (2, "pull_requests WHERE reviews_synced_for = 'x'"),
+            (3, "requested_reviewers"),
+            (1, "pull_request_metadata WHERE notes = 'mine'"),
+            (0, "answered_requests"),
+        ] {
+            assert_eq!(
+                number(&after, &format!("SELECT count(*) FROM {what}")),
+                expected,
+                "{what}"
+            );
+        }
+        assert!(folder.path().join("prflow.v5.bak.db").exists());
     }
 
     #[test]

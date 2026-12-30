@@ -2,11 +2,12 @@
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use super::client::GitHubUser;
 use crate::domain::error::Result;
 use crate::domain::pull_request::{
-    GitHubLabel, PullRequest, PullRequestState, RequestedReviewer, Review, ReviewState, ReviewerKind,
+    Event, EventKind, GitHubLabel, PullRequest, PullRequestState, RequestedReviewer, Review, ReviewState, ReviewerKind,
 };
 use crate::domain::repository::{AccessibleRepository, RepoRef};
 
@@ -29,7 +30,7 @@ impl From<UserDto> for GitHubUser {
 
 /// Someone mentioned by another object. GitHub sends `null` once the account is gone.
 #[derive(Deserialize)]
-struct AccountDto {
+pub struct AccountDto {
     login: String,
     avatar_url: Option<String>,
     #[serde(rename = "type")]
@@ -219,6 +220,65 @@ impl From<ReviewDto> for Review {
             state,
             submitted_at: review.submitted_at,
         }
+    }
+}
+
+/// An entry in the timeline of a pull request.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum TimelineDto {
+    Known(EventDto),
+    /// One of the many other kinds, whatever its shape. Or one that lacks what counts: who wrote it,
+    /// if the account is gone, or when, if a review is not submitted.
+    Other(IgnoredAny),
+}
+
+/// The kinds of entries that tell whose turn it is.
+#[derive(Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum EventDto {
+    ReviewRequested {
+        requested_reviewer: AccountDto,
+        created_at: DateTime<Utc>,
+    },
+    Commented {
+        user: AccountDto,
+        created_at: DateTime<Utc>,
+    },
+    Reviewed {
+        user: AccountDto,
+        submitted_at: DateTime<Utc>,
+    },
+    Committed {
+        committer: SignatureDto,
+        parents: Vec<IgnoredAny>,
+    },
+    ReadyForReview {
+        created_at: DateTime<Utc>,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct SignatureDto {
+    date: DateTime<Utc>,
+}
+
+impl TimelineDto {
+    pub fn event(self) -> Option<Event> {
+        let Self::Known(entry) = self else { return None };
+        let (kind, at) = match entry {
+            EventDto::ReviewRequested {
+                requested_reviewer,
+                created_at,
+            } => (EventKind::Asked(requested_reviewer.login), created_at),
+            EventDto::Commented { user, created_at } => (EventKind::Wrote(user.login), created_at),
+            EventDto::Reviewed { user, submitted_at } => (EventKind::Wrote(user.login), submitted_at),
+            // A merge brings in another branch, which is nothing new to review.
+            EventDto::Committed { parents, .. } if parents.len() > 1 => return None,
+            EventDto::Committed { committer, .. } => (EventKind::Progress, committer.date),
+            EventDto::ReadyForReview { created_at } => (EventKind::Progress, created_at),
+        };
+        Some(Event { kind, at })
     }
 }
 

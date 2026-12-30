@@ -2,6 +2,7 @@ mod application;
 mod commands;
 mod domain;
 mod infrastructure;
+mod notification;
 mod window;
 
 #[cfg(test)]
@@ -114,10 +115,14 @@ fn open_services(app: &AppHandle) -> Result<Services> {
         github: GitHubClient::new(api)?,
         tokens: Box::new(WindowsTokenStore::new(credential)),
     });
-    let window = app.clone();
-    let scheduler = Scheduler::new(ctx.clone(), move |status| {
-        let _ = window.emit("sync-status", status); // fails only while the app is closing
-    });
+    let (window, desktop) = (app.clone(), app.clone());
+    let scheduler = Scheduler::new(
+        ctx.clone(),
+        move |status| {
+            let _ = window.emit("sync-status", status); // fails only while the app is closing
+        },
+        move |news| notification::tell(&desktop, &news),
+    );
     Ok(Services {
         ctx,
         scheduler: Arc::new(scheduler),

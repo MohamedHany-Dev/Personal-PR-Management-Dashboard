@@ -7,9 +7,11 @@ use std::time::Duration;
 use tauri::async_runtime;
 use tauri::webview::PageLoadEvent;
 use tauri::{
-    AppHandle, Manager, Monitor, PhysicalPosition, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent, Wry,
+    AppHandle, Manager, Monitor, PhysicalPosition, UserAttentionType, WebviewWindow, WebviewWindowBuilder, Window,
+    WindowEvent, Wry,
 };
 use tokio::sync::Mutex;
+use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 
 use crate::commands::AppState;
 use crate::commands::settings::window_theme;
@@ -47,7 +49,22 @@ pub fn open_main(app: &AppHandle) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Makes PRFlow's button in the taskbar flash. It stays lit until PRFlow is opened. While PRFlow is
+/// in front, Tauri does nothing.
+pub fn flash(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+    }
+}
+
+pub fn stop_flashing(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.request_user_attention(None);
+    }
+}
+
 pub fn bring_to_front(app: &AppHandle) {
+    stop_flashing(app); // it would go on for a few seconds otherwise
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -128,16 +145,12 @@ fn build_widget(app: &AppHandle) -> Result<(), Box<dyn Error>> {
             }
         })
         .build()?;
-    #[cfg(windows)]
     round_corners(&widget)?;
     Ok(())
 }
 
 /// Windows 11 rounds every window with a title bar. This one has to ask. Windows 10 refuses.
-#[cfg(windows)]
 fn round_corners(widget: &WebviewWindow) -> tauri::Result<()> {
-    use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
-
     let (window, round) = (widget.hwnd()?, DWMWCP_ROUND);
     let size = size_of_val(&round) as u32;
     // SAFETY: Windows reads `round` during the call, and no more than its size.

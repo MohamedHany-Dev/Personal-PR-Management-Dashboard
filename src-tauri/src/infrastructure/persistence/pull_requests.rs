@@ -10,8 +10,8 @@ use super::{Timestamp, enum_column};
 use crate::domain::customization::{LocalData, Priority};
 use crate::domain::error::{AppError, Result};
 use crate::domain::pull_request::{
-    Attention, GitHubLabel, PullRequest, PullRequestState, RequestedReviewer, Review, ReviewState, ReviewStatus,
-    ReviewerKind, ReviewerStatus, attention, is_same_login, review_summary,
+    Answer, Attention, GitHubLabel, PullRequest, PullRequestState, RequestedReviewer, Review, ReviewState,
+    ReviewStatus, ReviewerKind, ReviewerStatus, attention, is_same_login, review_summary,
 };
 
 /// One row of the pull request list, from whichever repository it comes.
@@ -146,6 +146,18 @@ pub fn save(
     Ok(())
 }
 
+/// Replaces who has answered a request for review with comments.
+pub fn save_answers(c: &Connection, id: i64, answers: &[Answer]) -> Result<()> {
+    c.execute("DELETE FROM answered_requests WHERE pull_request_id = ?1", [id])?;
+    for answer in answers {
+        c.execute(
+            "INSERT OR IGNORE INTO answered_requests (pull_request_id, login, answered_at) VALUES (?1, ?2, ?3)",
+            params![id, answer.login, Timestamp(answer.at)],
+        )?;
+    }
+    Ok(())
+}
+
 /// For a pull request GitHub no longer knows. When it closed is anyone's guess, so that stays empty.
 pub fn mark_closed(c: &Connection, id: i64, now: DateTime<Utc>) -> Result<()> {
     c.execute(
@@ -170,6 +182,12 @@ pub fn list_open(c: &Connection, me: Option<&str>) -> Result<Vec<PullRequestItem
         Ok(RequestedReviewer {
             kind: enum_column(row, "kind", ReviewerKind::from_text)?,
             login: row.get("login")?,
+        })
+    })?;
+    let mut answers = by_open_pull_request(c, "answered_requests", |row| {
+        Ok(Answer {
+            login: row.get("login")?,
+            at: row.get::<_, Timestamp>("answered_at")?.0,
         })
     })?;
     let mut reviews = by_open_pull_request(c, "pull_request_reviews", |row| {
@@ -207,6 +225,7 @@ pub fn list_open(c: &Connection, me: Option<&str>) -> Result<Vec<PullRequestItem
         let summary = review_summary(
             pr.author.as_deref(),
             &pr.requested_reviewers,
+            &answers.remove(&id).unwrap_or_default(),
             &reviews.remove(&id).unwrap_or_default(),
         );
         Ok(PullRequestItem {

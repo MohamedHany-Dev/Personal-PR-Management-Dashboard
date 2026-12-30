@@ -7,7 +7,7 @@ use crate::domain::settings::{Settings, Theme};
 
 pub fn load(c: &Connection) -> Result<Settings> {
     Ok(c.query_row(
-        "SELECT sync_interval_minutes, stale_after_days, theme, show_widget FROM app_settings",
+        "SELECT sync_interval_minutes, stale_after_days, theme, show_widget, announce_new FROM app_settings",
         [],
         |row| {
             Ok(Settings {
@@ -15,6 +15,7 @@ pub fn load(c: &Connection) -> Result<Settings> {
                 stale_after_days: row.get("stale_after_days")?,
                 theme: enum_column(row, "theme", Theme::from_text)?,
                 show_widget: row.get("show_widget")?,
+                announce_new: row.get("announce_new")?,
             })
         },
     )?)
@@ -22,12 +23,14 @@ pub fn load(c: &Connection) -> Result<Settings> {
 
 pub fn save(c: &Connection, settings: Settings) -> Result<()> {
     c.execute(
-        "UPDATE app_settings SET sync_interval_minutes = ?1, stale_after_days = ?2, theme = ?3, show_widget = ?4",
+        "UPDATE app_settings
+         SET sync_interval_minutes = ?1, stale_after_days = ?2, theme = ?3, show_widget = ?4, announce_new = ?5",
         params![
             settings.sync_interval_minutes,
             settings.stale_after_days,
             settings.theme.as_str(),
-            settings.show_widget
+            settings.show_widget,
+            settings.announce_new,
         ],
     )?;
     Ok(())
@@ -62,6 +65,7 @@ mod tests {
             stale_after_days: 7,
             theme: Theme::Dark,
             show_widget: true,
+            announce_new: true,
         };
         assert_eq!(db.with(|c| load(c)).unwrap(), defaults);
 
@@ -70,6 +74,7 @@ mod tests {
             stale_after_days: 30,
             theme: Theme::Light,
             show_widget: false,
+            announce_new: false,
         };
         db.write(|c| save(c, changed)).unwrap();
         assert_eq!(db.with(|c| load(c)).unwrap(), changed);

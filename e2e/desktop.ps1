@@ -23,6 +23,50 @@ public struct RECT { public int Left, Top, Right, Bottom; }
 $native = $user32 | Where-Object Name -eq 'User32'
 [void]$native::SetThreadDpiAwarenessContext(-4) # real pixels, as PRFlow counts them
 
+# Windows tells whoever asks when a button in the taskbar starts to flash. That takes a window of our own.
+Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System; using System.Collections.Concurrent; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Forms;
+public class FlashWatcher : NativeWindow {
+  [DllImport("user32.dll")] static extern bool RegisterShellHookWindow(IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessage(string name);
+  public static readonly ConcurrentDictionary<long, bool> Flashed = new ConcurrentDictionary<long, bool>();
+  static FlashWatcher watcher; // held on to, or .NET would throw it away while it listens
+  readonly int news = RegisterWindowMessage("SHELLHOOK");
+  protected override void WndProc(ref Message message) {
+    if (message.Msg == news && message.WParam.ToInt64() == 0x8006) Flashed[message.LParam.ToInt64()] = true;
+    base.WndProc(ref message);
+  }
+  public static void Start() {
+    var ready = new ManualResetEvent(false);
+    var thread = new Thread(() => {
+      watcher = new FlashWatcher();
+      watcher.CreateHandle(new CreateParams());
+      RegisterShellHookWindow(watcher.Handle);
+      ready.Set();
+      Application.Run();
+    });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.IsBackground = true;
+    thread.Start();
+    ready.WaitOne();
+  }
+}
+'@
+[FlashWatcher]::Start()
+
+# What the development build has in the notification center, the latest first.
+[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$told = [Windows.UI.Notifications.ToastNotificationManager]::History
+$sender = 'com.prflow.desktop.dev'
+function Read-Notifications {
+  foreach ($one in $told.GetHistory($sender)) {
+    @{
+      words = ($one.Content.GetElementsByTagName('text') | ForEach-Object InnerText) -join ' | '
+      link = $one.Content.DocumentElement.GetAttribute('launch')
+    }
+  }
+}
+
 # By process as well, because your own PRFlow has windows with the same titles.
 function Find-Window($process, $title) {
   $window = [IntPtr]::Zero
@@ -34,6 +78,7 @@ function Find-Window($process, $title) {
 }
 
 function Read-Window($window) {
+  $since = $false
   $area = New-Object 'PRFlow.User32+RECT'
   $corner = New-Object 'PRFlow.User32+POINT'
   [void]$native::GetClientRect($window, [ref]$area)
@@ -44,6 +89,7 @@ function Read-Window($window) {
     isMinimized = $native::IsIconic($window)
     isOnTop = ($native::GetWindowLongPtr($window, -20).ToInt64() -band 8) -ne 0
     isInFront = $native::GetForegroundWindow() -eq $window
+    hasFlashed = [FlashWatcher]::Flashed.TryRemove($window.ToInt64(), [ref]$since)
   }
 }
 
@@ -105,8 +151,10 @@ $commands = @{ minimize = 0xF020; restore = 0xF120; close = 0xF060 }
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   $ask = $line | ConvertFrom-Json
   $answer = try {
-    $window = Find-Window $ask.process $ask.title
-    if (-not $window) { @{ isGone = $true } }
+    $window = if ($ask.title) { Find-Window $ask.process $ask.title }
+    if ($ask.do -eq 'notifications') { @{ notifications = @(Read-Notifications) } }
+    elseif ($ask.do -eq 'forget') { $told.Clear($sender); $true }
+    elseif (-not $window) { @{ isGone = $true } }
     elseif ($ask.do -eq 'mouse') { Use-Mouse $window $ask.x $ask.y $ask.dx $ask.dy; $true }
     elseif ($ask.do) { $native::PostMessage($window, 0x112, $commands[$ask.do], 0) }
     else { Read-Window $window }
