@@ -27,7 +27,7 @@ It appears when you minimize PRFlow and goes when you open it again.
 
 You need 64-bit Windows 11 or 10. PRFlow was tested on Windows 11.
 
-1. Run `PRFlow_0.3.0_x64-setup.exe`. It installs for your Windows account only, so it needs no administrator.
+1. Run `PRFlow_0.4.0_x64-setup.exe`. It installs for your Windows account only, so it needs no administrator.
 2. The installer is not signed, so Windows may warn about an unknown publisher. Choose **More info**, then **Run anyway**.
 3. Open PRFlow from the Start menu.
 

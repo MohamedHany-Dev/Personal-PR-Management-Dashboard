@@ -1,6 +1,6 @@
 # Changes
 
-## Not released yet
+## 0.4.0
 
 - A new look, dark from the start: deeper colours, and an icon with every number and heading. The widget has it too. After the update it is dark even if you had left it at "Same as Windows". You can change that in the settings, under **Appearance**.
 - The dashboard shows what became of the pull requests of the last 12 weeks: how many there were in total, how many were merged and closed, how many of each per week, and how long it took from opening to merging.
