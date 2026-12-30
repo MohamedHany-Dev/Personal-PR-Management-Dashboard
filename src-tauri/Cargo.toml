@@ -1,6 +1,6 @@
 [package]
 name = "prflow"
-version = "0.5.0"
+version = "0.5.1"
 description = "PRFlow: a local-first desktop tracker for GitHub pull requests"
 edition = "2024"
 rust-version = "1.92"

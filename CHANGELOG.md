@@ -1,6 +1,6 @@
 # Changes
 
-## Not released yet
+## 0.5.1
 
 - The widget also appears when you switch to another window, for example with Alt + Tab. Until now, you had to minimize PRFlow. It goes when you come back.
 - In the settings, there is a little more space between an organization and its repositories.
