@@ -1,0 +1,41 @@
+/* What the lists on the dashboard have in common. */
+:host {
+  display: grid;
+}
+
+li {
+  display: flex;
+  gap: 11px;
+  padding: 9px 0;
+}
+
+li div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+li a,
+li button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+}
+
+li a:hover,
+li button:hover {
+  text-decoration: underline;
+}
+
+li p {
+  color: var(--ink-faint);
+  font-size: 0.75rem;
+}
+
+.none {
+  color: var(--ink-faint);
+}

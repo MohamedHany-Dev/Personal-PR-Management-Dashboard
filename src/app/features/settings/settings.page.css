@@ -64,19 +64,19 @@ p + app-connect-form {
   margin: 10px 0 0 20px;
 }
 
-/* The user's own labels sit on paper, like in the details. */
-.paper {
-  border-top-color: var(--paper-line);
-  border-bottom: 1px solid var(--paper-line);
-  background: var(--paper);
+/* The user's own labels, on the ground that everything of theirs has. */
+.own {
+  border-top-color: var(--own-line);
+  border-bottom: 1px solid var(--own-line);
+  background: var(--own);
 }
 
-.paper h2,
-.paper p {
-  color: var(--paper-ink);
+.own h2,
+.own p {
+  color: var(--own-ink);
 }
 
-.paper + section {
+.own + section {
   border-top: 0;
 }
 

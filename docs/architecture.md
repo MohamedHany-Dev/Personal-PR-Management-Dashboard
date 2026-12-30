@@ -11,11 +11,11 @@ flowchart TD
     github["infrastructure/github"]
     persistence["infrastructure/persistence"]
     credentials["infrastructure/credentials"]
-    windows -- "26 commands" --> commands
+    windows -- "28 commands" --> commands
     application -- "event sync-status" --> windows
     commands --> application
     application --> domain
-    application --> github --> api[(api.github.com)]
+    application --> github --> api[(GitHub)]
     application --> persistence --> db[(prflow.db)]
     application --> credentials --> manager[(Windows Credential Manager)]
 ```
@@ -34,10 +34,14 @@ GitHub owns pull requests, the labels they have there, reviewers and reviews. Yo
 
 One background task in `application/scheduler.rs` decides when to sync and also does it, so two syncs can never overlap. It takes the repositories one after the other (`application/sync.rs`):
 
-1. **List the open pull requests**, 100 to a page. If the list fitted on one page last time, PRFlow sends its ETag along. When GitHub answers "not modified", the repository is done.
-2. **Look up the ones that are gone** from the list, to see whether they were merged or closed.
-3. **Read the reviews** of pull requests that changed since their reviews were last read, six at a time.
+1. **Ask for two lists at once**, 100 to a page: the open pull requests, and those that are merged or closed. The second one has the latest change first, so PRFlow stops as soon as it reaches what it has read before. The first time, it goes back 12 weeks. With each list goes its ETag from last time, unless the open ones needed more than one page. When GitHub answers "not modified" to both, the repository is done.
+2. **Look up the ones that are gone** from the open list without being in the other.
+3. **Read the reviews** of pull requests that changed since their reviews were last read, six at a time. Of those that ended before PRFlow knew them, it reads only the last two weeks: the dashboard needs no more.
 4. **Save in batches of 60**, each pull request together with its reviews. Only when all are in does PRFlow close what is gone and note the repository as synced. A sync that is cut short keeps what it had and loses nothing.
+
+If GitHub has a problem with the second list only, the open ones are stored all the same. The rest comes with the next sync.
+
+After the last repository come the **pictures** of everyone on an open pull request or in the recent activity (`application/avatars.rs`). GitHub says where they are, and PRFlow fetches each one small, and at most once a day. For people who never uploaded a picture, GitHub sends a pattern. It is always 420 by 420 pixels, whatever size PRFlow asks for. That is how PRFlow tells it apart, and the window shows initials instead.
 
 The windows hear about every step through the event `sync-status` and then read their lists again.
 
@@ -60,6 +64,7 @@ The windows hear about every step through the event `sync-status` and then read 
 | Token refused (401)                  | Ends the sync and asks for a new token. It does not try again by itself   |
 | No access to a repository (403, 404) | Notes it with the repository and goes on with the next                    |
 | Organization left out of the list    | Says so above the repositories. GitHub names them in `X-GitHub-SSO`       |
+| A picture cannot be fetched          | Keeps the one it has, or initials. Asks again with the next sync          |
 | Database cannot be opened            | Shows the window anyway, with the reason                                  |
 
 None of these removes data that was synced before.
@@ -67,8 +72,9 @@ None of these removes data that was synced before.
 ## Security
 
 - **The token** goes from the window to Rust once, through `connect_github`. No command returns it. It is stored in Windows Credential Manager, sent only to `https://api.github.com`, and hidden from debug output by its type, `SecretString`.
-- **The windows** may call the commands in their own file in `capabilities` and listen to events. For the main window these are 23. For the widget they are 10, and none of them changes your data. Neither window has access to files, programs or the network.
+- **The windows** may call the commands in their own file in `capabilities` and listen to events. For the main window these are 25. For the widget they are 10, and none of them changes your data. Neither window has access to files, programs or the network.
 - **Input** is checked again in Rust, whatever a window sends.
+- **Pictures of people** are fetched by Rust, without the token, and only from GitHub's own servers, `https://*.githubusercontent.com`. The window gets them as data.
 - **Links** open in the browser only when they start with `https://github.com/`.
 - **The content policy** in `tauri.conf.json` allows only PRFlow's own scripts and styles.
 
@@ -83,9 +89,13 @@ Development builds accept three environment variables for the end-to-end test, `
 | `features`          | The pages: dashboard, pull requests, settings                                        |
 | `shell`             | The sidebar, the sync panel and messages                                             |
 | `widget`            | The widget                                                                           |
-| `shared`            | Small parts used in several places                                                   |
+| `shared`            | Small parts used in several places, and the charts                                   |
 
-Everything you add yourself is on a paper-coloured surface, so you can always tell it from GitHub's data.
+Everything you add yourself is on a violet ground, so you can always tell it from GitHub's data.
+
+**Colours** are in `styles.css`, each with a light and a dark value. Rust gives both windows the theme you chose, and the page follows. What stands for something keeps its colour everywhere: blue is open, green is merged, orange is closed, amber is waiting and time, red is stale.
+
+**The charts** in `shared/charts` need no library. Only the lines are SVG. Dots, columns and words are HTML, so they keep their shape at any width. The mouse and the arrow keys show the numbers of a week, and a hidden table holds all of them for screen readers. The weeks themselves are counted in `features/dashboard/weeks.ts`.
 
 ## Tests
 

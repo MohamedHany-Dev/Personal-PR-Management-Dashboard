@@ -2,8 +2,10 @@
 
 pub mod account;
 pub mod activity;
+pub mod avatars;
 pub mod customizations;
 pub mod database;
+pub mod history;
 pub mod labels;
 pub mod pull_requests;
 pub mod repositories;

@@ -31,6 +31,7 @@ impl From<UserDto> for GitHubUser {
 #[derive(Deserialize)]
 struct AccountDto {
     login: String,
+    avatar_url: Option<String>,
     #[serde(rename = "type")]
     kind: Option<String>,
 }
@@ -38,6 +39,11 @@ struct AccountDto {
 impl AccountDto {
     fn is_bot(&self) -> bool {
         self.kind.as_deref() == Some("Bot")
+    }
+
+    /// The login, and where the picture is.
+    fn avatar(&self) -> Option<(String, String)> {
+        Some((self.login.clone(), self.avatar_url.clone()?))
     }
 }
 
@@ -127,10 +133,19 @@ pub struct PullRequestDto {
 }
 
 impl PullRequestDto {
+    pub fn has_changed_since(&self, moment: DateTime<Utc>) -> bool {
+        self.updated_at >= moment
+    }
+
     /// The repository this pull request belongs to, under its current name.
     pub fn repository(&self) -> Result<(i64, RepoRef)> {
         let repo = &self.base.repo;
         Ok((repo.id, RepoRef::new(&repo.owner.login, &repo.name)?))
+    }
+
+    pub fn avatars(&self) -> impl Iterator<Item = (String, String)> {
+        let people = self.user.iter().chain(&self.requested_reviewers);
+        people.filter_map(AccountDto::avatar)
     }
 }
 
@@ -179,6 +194,12 @@ pub struct ReviewDto {
     user: Option<AccountDto>,
     state: String,
     submitted_at: Option<DateTime<Utc>>,
+}
+
+impl ReviewDto {
+    pub fn avatar(&self) -> Option<(String, String)> {
+        self.user.as_ref()?.avatar()
+    }
 }
 
 impl From<ReviewDto> for Review {

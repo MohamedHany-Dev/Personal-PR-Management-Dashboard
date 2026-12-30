@@ -31,6 +31,7 @@
           [class.some]="number.amount > 0"
           (click)="backend.openMainWindow(number.view)"
         >
+          <app-icon [name]="number.icon" />
           <strong>{{ number.amount }}</strong>&ngsp;
           <span>{{ number.name }}</span>
         </button>

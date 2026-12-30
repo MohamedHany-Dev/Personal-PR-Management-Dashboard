@@ -4,6 +4,7 @@ import { Backend, toAppError } from '../backend/backend';
 import { AccessibleRepository, AppError, MonitoredRepository, RepositorySelection } from '../models';
 import { oneAtATime } from '../one-at-a-time';
 import { ActivityStore } from './activity.store';
+import { HistoryStore } from './history.store';
 import { NoticeStore } from './notice.store';
 import { PullRequestStore } from './pull-requests.store';
 
@@ -16,6 +17,7 @@ export class RepositoryStore {
   private readonly notices = inject(NoticeStore);
   private readonly pullRequests = inject(PullRequestStore);
   private readonly activity = inject(ActivityStore);
+  private readonly history = inject(HistoryStore);
 
   private readonly monitoredList = signal<MonitoredRepository[]>([]);
   private readonly accessibleList = signal<AccessibleRepository[]>([]);
@@ -69,7 +71,7 @@ export class RepositoryStore {
       this.notices.error(error);
     }
     // Selecting one again also brings back what was synchronized earlier.
-    await Promise.all([this.load(), this.pullRequests.load(), this.activity.load()]);
+    await Promise.all([this.load(), this.pullRequests.load(), this.activity.load(), this.history.load()]);
   }
 
   private syncSoon() {

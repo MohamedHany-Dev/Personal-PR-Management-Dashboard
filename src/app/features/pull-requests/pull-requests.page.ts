@@ -6,6 +6,7 @@ import { ConnectionStore } from '../../core/stores/connection.store';
 import { PullRequestStore } from '../../core/stores/pull-requests.store';
 import { RepositoryStore } from '../../core/stores/repositories.store';
 import { count } from '../../core/text';
+import { Avatar } from '../../shared/avatar';
 import { FilterBar } from './filter-bar';
 import { NO_FILTERS, PrFilters, applyFilters } from './filters';
 import { PrOverview } from './overview';
@@ -17,7 +18,7 @@ import { findView } from './views';
 /** One list across all repositories: either a view, such as "Waiting for me", or everything one person opened. */
 @Component({
   selector: 'app-pull-requests-page',
-  imports: [FilterBar, PullRequestDetails, PullRequestTable, RouterLink],
+  imports: [Avatar, FilterBar, PullRequestDetails, PullRequestTable, RouterLink],
   templateUrl: './pull-requests.page.html',
   styleUrl: './pull-requests.page.css',
   host: { '(document:keydown)': 'onKey($event)' },

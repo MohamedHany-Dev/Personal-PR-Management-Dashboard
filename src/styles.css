@@ -1,54 +1,66 @@
 /*
- * Colour carries meaning only. What comes from GitHub sits on cool neutral
- * surfaces. What lives only on this PC sits on warm "paper".
+ * Colour carries meaning only. What comes from GitHub sits on cool, neutral
+ * surfaces. What lives only on this PC has a violet ground of its own.
  */
 :root {
   color-scheme: light dark;
 
-  --canvas: light-dark(#eff2f6, #0f1419);
-  --surface: light-dark(#ffffff, #161d25);
-  --surface-hover: light-dark(#f3f6f9, #1c2530);
-  --surface-selected: light-dark(#e3eaf3, #243243);
-  --line: light-dark(#dbe1e8, #28333f);
-  --line-strong: light-dark(#7f8c9b, #66768a);
+  /* From back to front: the sidebar, the page, and what lies on the page. */
+  --canvas: light-dark(#e9eef7, #070b14);
+  --page: light-dark(#f6f8fc, #0a0f1c);
+  --surface: light-dark(#ffffff, #101829);
+  --surface-hover: light-dark(#edf2fb, #17213a);
+  --surface-selected: light-dark(#dde7fd, #1b2a4d);
+  --line: light-dark(#d9e1ee, #212d49);
+  --line-strong: light-dark(#75839f, #5e719c);
 
-  --ink: light-dark(#17202a, #e9eef4);
-  --ink-soft: light-dark(#465361, #b0bbc7);
-  --ink-faint: light-dark(#5a6775, #97a4b2);
-  --link: light-dark(#1d5fb0, #86b8f5);
-  --focus: light-dark(#1d5fb0, #86b8f5);
+  --ink: light-dark(#111a2e, #f2f5fb);
+  --ink-soft: light-dark(#43506b, #b6c2da);
+  --ink-faint: light-dark(#56637f, #93a1c0);
+  --link: light-dark(#2157d3, #84b4ff);
+  --focus: light-dark(#2157d3, #84b4ff);
 
-  --accent: light-dark(#1c2530, #e9eef4);
-  --accent-hover: light-dark(#33404f, #ffffff);
-  --on-accent: light-dark(#ffffff, #17202a);
+  --accent: light-dark(#2f5fe3, #3a68ee);
+  --accent-hover: light-dark(#244ec4, #2f5bdc);
+  --on-accent: #ffffff;
 
-  --paper: light-dark(#fdf6e4, #231e13);
-  --paper-raised: light-dark(#fffdf7, #2c2618);
-  --paper-line: light-dark(#ecdfbf, #40361f);
-  --paper-line-strong: light-dark(#94814f, #8a7846);
-  --paper-ink: light-dark(#67531d, #d9c68f);
+  --own: light-dark(#f1eefe, #18163a);
+  --own-raised: light-dark(#ffffff, #221f4c);
+  --own-line: light-dark(#d9d2fa, #2f2b60);
+  --own-line-strong: light-dark(#8478cf, #8579d6);
+  --own-ink: light-dark(#4a3aa8, #cbc2ff);
 
-  --approved: light-dark(#1a7f4b, #4cc38a);
-  --changes: light-dark(#c4342b, #ff8077);
-  --pending: light-dark(#a86400, #f0a63a);
-  --commented: light-dark(#4a6f98, #8fb0d6);
-  --draft: light-dark(#66727f, #93a0ae);
-  --merged: light-dark(#7a4fc9, #b99af5);
-  --danger: light-dark(#b42a21, #ff9088);
+  /* What became of pull requests: in the charts, and wherever else they are counted. */
+  --opened: light-dark(#2f6fe0, #4a8df8);
+  --merged: light-dark(#0c9464, #12b083);
+  --closed: light-dark(#d9571f, #f0703f);
+  --total: light-dark(#0e84a5, #22b1d3);
+  --time: light-dark(#c27a08, #f2a93b);
+  --on-mark: light-dark(#ffffff, #070b14);
 
-  --label-gray: light-dark(#66727f, #93a0ae);
+  /* Text and small icons. */
+  --approved: light-dark(#0a7049, #3ecf8e);
+  --changes: light-dark(#c22f2a, #ff8a80);
+  --pending: light-dark(#8f5400, #f7b84b);
+  --commented: light-dark(#1a6a92, #67c5ee);
+  --draft: light-dark(#56637f, #93a1c0);
+  --danger: light-dark(#b42a21, #ff9a91);
+  --danger-ground: light-dark(#fdeeed, #28131c);
+  --danger-line: light-dark(#efb0ab, #74303a);
+
+  --label-gray: light-dark(#66727f, #9aa6bd);
   --label-red: light-dark(#cf3a30, #f4756b);
   --label-orange: light-dark(#c25a10, #f08a45);
-  --label-yellow: light-dark(#957000, #e0b72e);
-  --label-green: light-dark(#23844f, #54bf86);
+  --label-yellow: light-dark(#957000, #e6bd35);
+  --label-green: light-dark(#23844f, #4cc38a);
   --label-teal: light-dark(#0f7f86, #3fbcc3);
   --label-blue: light-dark(#2a6fc9, #6fa8f2);
-  --label-purple: light-dark(#7a4fc9, #ab8bf0);
+  --label-purple: light-dark(#7a4fc9, #b08ff5);
   --label-pink: light-dark(#c03a80, #ee7fb4);
 
-  --shadow: 0 8px 28px light-dark(rgb(23 32 42 / 0.16), rgb(0 0 0 / 0.5));
-  --radius: 8px;
-  --radius-small: 5px;
+  --shadow: 0 10px 32px light-dark(rgb(17 26 46 / 0.16), rgb(0 0 0 / 0.6));
+  --radius: 10px;
+  --radius-small: 6px;
 
   --font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --font-display: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
@@ -126,7 +138,7 @@ button:disabled {
 }
 
 ::selection {
-  background: light-dark(#bcd4f2, #31527a);
+  background: light-dark(#c3d5fb, #2c4a90);
 }
 
 * {

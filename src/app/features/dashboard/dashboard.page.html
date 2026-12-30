@@ -44,97 +44,40 @@
     } @else {
       <div class="dashboard">
         <header>
+          <span class="tile" [class.some]="myTurn()"><app-icon [name]="myTurn() ? 'inbox' : 'check'" /></span>
           <h1>{{ headline() }}</h1>
           @if (myTurn()) {
-            <a class="button" routerLink="/prs/my-turn">Show them</a>
+            <a class="button primary" routerLink="/prs/my-turn">Show them</a>
+          }
+          @if (trends.isKnown() && missing(); as missing) {
+            <p>
+              <app-icon name="warning" />
+              What was merged and closed in {{ missing }} is still missing here. It comes with the next successful sync.
+            </p>
           }
         </header>
 
-        <section class="cards" aria-label="Overview">
-          @for (card of cards(); track card.view) {
-            <a [routerLink]="['/prs', card.view]" [class]="card.view" [class.some]="card.amount > 0">
-              <span class="label">{{ card.name }}</span>&ngsp;<strong>{{ card.amount }}</strong
-              >&ngsp;
-              <span class="detail">{{ card.detail }}</span>
-              <app-icon [name]="card.icon" />
-            </a>
-          }
-        </section>
-
-        <section class="queue" aria-labelledby="queue">
-          <h2 id="queue">Review queue</h2>
-          <ul>
-            @for (pr of queue(); track pr.id) {
-              <li [class.mine]="pr.attention.waitingForMe">
-                <span class="priority" [title]="priorityName(pr) + ' priority'">
-                  <app-priority-bars [priority]="pr.local.priority" />
-                </span>
-                <div>
-                  <a routerLink="/prs/all" [queryParams]="{ pr: pr.id }">{{ pr.title }}</a>&ngsp;
-                  <p>
-                    {{ pr.repository }} #{{ pr.number }} · {{ pr.author ?? 'Deleted account' }} ·
-                    <span [title]="formatDateTime(pr.createdAt)">{{ formatAge(pr.createdAt, now()) }} old</span>
-                  </p>
-                </div>
-                <span class="reason">{{ reason(pr) }}</span>
-              </li>
-            } @empty {
-              <li class="none">Nothing is waiting for a review.</li>
-            }
-          </ul>
-          @if (isQueueCut()) {
-            <a class="rest" routerLink="/prs/review">All {{ waitingForReview() }} waiting for review</a>
-          }
-        </section>
-
+        <app-stat-cards class="numbers" />
+        @if (trends.isKnown()) {
+          <app-status-ring class="ring" />
+          <app-velocity-chart class="velocity" />
+          <app-cycle-time-chart class="cycle-time" />
+        } @else {
+          <section app-panel class="ring" icon="chart" heading="Charts" about="Not yet">
+            <p>
+              What was merged and closed in the last 12 weeks comes with the next successful sync. Then it is shown
+              here.
+            </p>
+          </section>
+        }
+        <app-review-queue class="queue" />
         <div class="side">
-          <section class="follow-ups" aria-labelledby="follow-ups">
-            <h2 id="follow-ups">Follow-ups</h2>
-            <ul>
-              @for (followUp of followUps(); track followUp.pr.id) {
-                <li [class.due]="isDue(followUp.at)">
-                  <app-icon name="bell" />
-                  <div>
-                    <a routerLink="/prs/all" [queryParams]="{ pr: followUp.pr.id }">{{ followUp.pr.title }}</a>&ngsp;
-                    <p [title]="formatDateTime(followUp.at)">Due {{ formatRelative(followUp.at, now()) }}</p>
-                  </div>
-                </li>
-              } @empty {
-                <li class="none">None set. Any pull request can have one, in its details.</li>
-              }
-            </ul>
-            @if (moreFollowUps()) {
-              <p class="more">and {{ moreFollowUps() }} later</p>
-            }
-          </section>
-
-          <section class="activity" aria-labelledby="activity">
-            <h2 id="activity">Recent activity</h2>
-            <ul>
-              @for (event of activity(); track $index) {
-                <li>
-                  <app-icon [name]="icon(event)" [class]="event.kind" />
-                  <div>
-                    {{ sentence(event) }}&ngsp;
-                    @if (isOpen(event.pullRequestId)) {
-                      <a routerLink="/prs/all" [queryParams]="{ pr: event.pullRequestId }">{{ event.title }}</a>
-                    } @else {
-                      <button type="button" title="Open on GitHub" (click)="openOnGitHub(event.pullRequestId)">
-                        {{ event.title }}
-                      </button>
-                    }
-                    &ngsp;
-                    <p [title]="formatDateTime(event.at)">
-                      {{ event.repository }} #{{ event.number }} · {{ formatRelative(event.at, now()) }}
-                    </p>
-                  </div>
-                </li>
-              } @empty {
-                <li class="none">Nothing yet.</li>
-              }
-            </ul>
-          </section>
+          @if (trends.isKnown()) {
+            <app-weekly-digest />
+          }
+          <app-follow-ups />
         </div>
+        <app-recent-activity class="activity" />
       </div>
     }
   }

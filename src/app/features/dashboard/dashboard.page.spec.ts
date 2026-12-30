@@ -1,7 +1,8 @@
 import { FakeBackend } from '../../core/backend/fake-backend';
 import { DISCONNECTED } from '../../core/models';
+import { formatDay } from '../../core/time';
 import { AppDriver, text } from '../../testing/app-driver';
-import { hoursAgo, monitored, pullRequest, reviewer } from '../../testing/fixtures';
+import { hoursAgo, monitored, past, pullRequest, reviewer } from '../../testing/fixtures';
 
 const waiting = { waitingForReview: true, waitingForAuthor: false, waitingForMe: false };
 
@@ -43,7 +44,22 @@ function busy(backend: FakeBackend) {
   ];
 }
 
+const DAY = 24;
+
+/** This week two were merged and one was closed, the week before one was merged. */
+function withPast(backend: FakeBackend) {
+  busy(backend);
+  backend.past = [
+    past({ createdAt: hoursAgo(3 * DAY), closedAt: hoursAgo(DAY), firstReviewAt: hoursAgo(3 * DAY - 2) }),
+    past({ createdAt: hoursAgo(5 * DAY), closedAt: hoursAgo(DAY), firstReviewAt: hoursAgo(5 * DAY - 6) }),
+    past({ createdAt: hoursAgo(9 * DAY), closedAt: hoursAgo(2 * DAY), state: 'closed' }),
+    past({ createdAt: hoursAgo(9 * DAY), closedAt: hoursAgo(8 * DAY) }),
+    past({ createdAt: hoursAgo(DAY), closedAt: null, state: 'open' }),
+  ];
+}
+
 const items = (region: HTMLElement) => [...region.querySelectorAll('li')].map(text);
+const week = (daysAgo: number) => [daysAgo + 6, daysAgo].map((days) => formatDay(hoursAgo(days * DAY))).join(' – ');
 
 describe('the dashboard', () => {
   it('sums up what is open, and each number opens its list', async () => {
@@ -55,6 +71,124 @@ describe('the dashboard', () => {
     await app.click(app.link(/^Blocked/, app.region('Overview')!));
     expect(app.path).toBe('/prs/blocked');
     expect(app.titles).toEqual(['Urgent']);
+  });
+
+  it('tells what became of the pull requests of the last twelve weeks', async () => {
+    const app = await AppDriver.open('/dashboard', withPast);
+    const cards = text(app.region('Overview')!);
+    for (const card of ['Total 9', 'Open 5', 'Merged 3', 'Closed 1']) expect(cards).toContain(card);
+
+    const status = app.region('PR status distribution')!;
+    expect(items(status)).toEqual(['Merged 3 33%', 'Open 5 56%', 'Closed 1 11%']);
+    await app.click(app.link(/^Open 5/, app.region('Overview')!));
+    expect(app.path).toBe('/prs/all');
+  });
+
+  it('shows per week how much was opened, merged and closed', async () => {
+    const app = await AppDriver.open('/dashboard', withPast);
+    const rows = [...app.region('PR velocity')!.querySelectorAll('tr')].map(text);
+    expect(rows).toHaveLength(13);
+    expect(rows[0]).toBe('Week Opened Merged Closed');
+    expect(rows[11]).toBe(`${week(7)} 2 1 0`);
+    expect(rows[12]).toBe(`${week(0)} 3 2 1`);
+  });
+
+  it('shows per week how long it took from opening to merging', async () => {
+    const app = await AppDriver.open('/dashboard', withPast);
+    const rows = [...app.region('Average cycle time')!.querySelectorAll('tr')].map(text);
+    expect(rows[10]).toBe(`${week(14)} nothing merged`);
+    expect(rows[11]).toBe(`${week(7)} 1d, 1 merged`);
+    expect(rows[12]).toBe(`${week(0)} 3d, 2 merged`);
+  });
+
+  it('lets the arrow keys go from week to week in a chart', async () => {
+    const app = await AppDriver.open('/dashboard', withPast);
+    const chart = app.region('PR velocity')!.querySelector<HTMLElement>('[tabindex]')!;
+    const shown = () => app.region('PR velocity')!.querySelector('.tip')?.textContent?.replace(/\s+/g, ' ').trim();
+    expect(shown()).toBeUndefined();
+
+    chart.focus();
+    await app.settle();
+    expect(shown()).toBe(`${week(0)} Opened 3 Merged 2 Closed 1`);
+    await app.press('ArrowRight');
+    expect(shown()).toContain(week(0)); // there is nothing after it
+    await app.press('ArrowLeft');
+    expect(shown()).toBe(`${week(7)} Opened 2 Merged 1 Closed 0`);
+    await app.press('Home');
+    expect(shown()).toContain(week(77));
+    await app.press('End');
+    expect(shown()).toContain(week(0));
+    await app.leave(chart);
+    expect(shown()).toBeUndefined();
+  });
+
+  it('sums up the last seven days, ready to be copied', async () => {
+    const copied: string[] = [];
+    const clipboard = { writeText: async (words: string) => void copied.push(words) };
+    Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+    const app = await AppDriver.open('/dashboard', (backend) => {
+      withPast(backend);
+      backend.prs[4].isDraft = true;
+    });
+    const digest = app.region('Weekly digest')!;
+    expect(text(digest)).toContain(week(0));
+    expect(text(digest)).toContain('Merged this week 2');
+    expect(text(digest)).toContain('1 more than the week before');
+    expect(text(digest)).toContain('Open 5 1 draft');
+    expect(text(digest)).toContain('Avg cycle time 3d');
+    expect(text(digest)).toContain('Avg time to first review 4h');
+
+    await app.click(app.button('Copy', digest));
+    expect(copied).toEqual([
+      [
+        `Pull requests, ${week(0)}`,
+        '• Merged: 2 (1 more than the week before)',
+        '• Open: 5, 1 of them a draft',
+        '• Average cycle time: 3d',
+        '• Average time to first review: 4h',
+      ].join('\n'),
+    ]);
+    expect(app.has('button', 'Copied', digest)).toBe(true);
+
+    clipboard.writeText = () => Promise.reject(new Error('NotAllowedError'));
+    await app.click(app.button('Copied', digest));
+    expect(text(app.window.querySelector('[role="alert"]')!)).toBe('The digest could not be copied.');
+    Reflect.deleteProperty(navigator, 'clipboard');
+  });
+
+  it('says so when there is nothing to average', async () => {
+    const app = await AppDriver.open('/dashboard', busy);
+    const digest = text(app.region('Weekly digest')!);
+    expect(digest).toContain('Merged this week 0');
+    expect(digest).toContain('as many as the week before');
+    expect(digest).toContain('Avg cycle time none merged');
+    expect(digest).toContain('Avg time to first review none reviewed');
+  });
+
+  it('claims nothing about the past before it has been read', async () => {
+    const app = await AppDriver.open('/dashboard', (backend) => {
+      busy(backend);
+      backend.monitored.forEach((repository) => (repository.hasHistory = false));
+    });
+    const cards = text(app.region('Overview')!);
+    for (const card of ['Total –', 'Open 5', 'Merged –', 'Closed –']) expect(cards).toContain(card);
+    expect(app.region('PR velocity')).toBeNull();
+    expect(app.region('Weekly digest')).toBeNull();
+    expect(text(app.region('Charts')!)).toContain('with the next successful sync');
+
+    // The first repository is done.
+    app.backend.monitored[0].hasHistory = true;
+    app.backend.past = [past()];
+    app.backend.report({ isRunning: true, done: 1, total: 2 });
+    await app.settle();
+    expect(text(app.region('Overview')!)).toContain('Merged 1');
+    expect(app.region('PR velocity')).not.toBeNull();
+    expect(text(app.main)).toContain('in acme/web is still missing');
+
+    app.backend.monitored[1].hasHistory = true;
+    app.backend.report({ isRunning: false, done: 2 });
+    await app.settle();
+    expect(text(app.main)).not.toContain('missing');
   });
 
   it('starts with how many are waiting for me', async () => {
@@ -95,7 +229,7 @@ describe('the dashboard', () => {
     app.backend.report({ lastSuccessAt: hoursAgo(0), error: null });
     await app.settle();
     expect(app.heading).toBe('Nothing is waiting for you');
-    expect(app.region('Overview')).not.toBeNull();
+    expect(text(app.region('Overview')!)).toContain('Open 0 none right now');
   });
 
   it('says what to do when no sync will come by itself', async () => {
@@ -147,7 +281,7 @@ describe('the dashboard', () => {
       backend.prs = Array.from({ length: 12 }, (_, index) => pullRequest({ id: index + 1, attention: waiting }));
     });
     const queue = app.region('Review queue')!;
-    expect(items(queue)).toHaveLength(8);
+    expect(items(queue)).toHaveLength(6);
     await app.click(app.link('All 12 waiting for review', queue));
     expect(app.path).toBe('/prs/review');
   });

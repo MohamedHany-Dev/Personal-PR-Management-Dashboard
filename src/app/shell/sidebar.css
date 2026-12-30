@@ -50,6 +50,26 @@ app-icon {
   justify-content: center;
 }
 
+/* The colours that these states have everywhere. */
+.review {
+  color: var(--pending);
+}
+.author {
+  color: var(--commented);
+}
+.changes {
+  color: var(--changes);
+}
+.approved {
+  color: var(--approved);
+}
+.stale {
+  color: var(--danger);
+}
+.blocked {
+  color: var(--own-ink);
+}
+
 .name {
   flex: 1;
   min-width: 0;

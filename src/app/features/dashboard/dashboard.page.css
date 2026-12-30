@@ -27,246 +27,113 @@
   position: sticky;
   bottom: 0;
   padding: 14px 0;
-  background: var(--surface);
+  background: var(--page);
 }
 
 /* Dashboard */
 
 .dashboard {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
-  gap: 20px 28px;
-  max-width: 1240px;
-  padding: 18px 20px 32px;
-}
-
-header,
-.cards {
-  grid-column: 1 / -1;
+  grid-template:
+    'header header'
+    'numbers ring'
+    'velocity cycle-time'
+    'queue side'
+    'activity activity'
+    / minmax(0, 1fr) 320px;
+  gap: 12px;
+  max-width: 1720px;
+  padding: 16px 20px 28px;
 }
 
 header {
+  grid-area: header;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
+  gap: 6px 12px;
 }
 
-.cards {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.cards a {
-  position: relative;
-  display: grid;
-  align-content: start;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  color: var(--ink);
-  text-decoration: none;
-}
-
-.cards a:hover {
-  border-color: var(--line-strong);
-  background: var(--surface-hover);
-}
-
-.label {
-  padding-right: 24px;
+header p {
+  display: flex;
+  flex-basis: 100%;
+  gap: 7px;
   color: var(--ink-soft);
 }
 
-strong {
-  margin: 4px 0 1px;
-  font: 600 1.75rem/1.2 var(--font-display);
-}
-
-.detail {
-  color: var(--ink-faint);
-  font-size: 0.75rem;
-}
-
-.cards app-icon {
-  position: absolute;
-  top: 13px;
-  right: 13px;
-  color: var(--ink-faint);
-}
-
-.review.some app-icon,
-.stale.some app-icon {
+header p app-icon {
+  margin-top: 1px;
   color: var(--pending);
 }
 
-.blocked.some app-icon {
-  color: var(--changes);
-}
-
-/* What the user marked, on paper like everywhere else. */
-.cards .blocked {
-  border-color: var(--paper-line);
-  background: var(--paper);
-}
-
-.cards .blocked .label,
-.cards .blocked .detail {
-  color: var(--paper-ink);
-}
-
-/* Lists */
-
-h2 {
-  padding-bottom: 6px;
-  font: 600 0.875rem/1.4 var(--font);
-}
-
-.queue ul,
-.activity ul {
-  border-top: 1px solid var(--line);
-}
-
-li {
-  display: flex;
-  gap: 10px;
-  padding: 9px 0;
-}
-
-.queue li,
-.activity li {
-  border-bottom: 1px solid var(--line);
-}
-
-li div {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-li a,
-li button {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font-weight: 600;
-  text-align: left;
-  text-decoration: none;
-}
-
-li a:hover,
-li button:hover {
-  text-decoration: underline;
-}
-
-li p,
-.more {
-  color: var(--ink-faint);
-  font-size: 0.75rem;
-}
-
-.queue li a {
-  font-size: 0.875rem;
-}
-
-.queue li .priority {
+.tile {
   display: grid;
   place-items: center;
-  align-self: stretch;
-  width: 32px;
-  margin: -9px 0;
-  background: var(--paper);
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--tone) 16%, transparent);
+  color: var(--tone);
+  --tone: var(--approved);
+  --icon-size: 18px;
 }
 
-.reason {
-  flex: none;
-  max-width: 40%;
-  color: var(--ink-soft);
-  text-align: right;
+.tile.some {
+  --tone: var(--pending);
 }
 
-.mine .reason {
-  color: var(--ink);
-  font-weight: 600;
+.button {
+  margin-left: 4px;
 }
 
-.none {
-  color: var(--ink-faint);
+.numbers {
+  grid-area: numbers;
+}
+.ring {
+  grid-area: ring;
+}
+.velocity {
+  grid-area: velocity;
+}
+.cycle-time {
+  grid-area: cycle-time;
 }
 
-.rest {
-  display: inline-block;
-  margin-top: 10px;
+.queue {
+  grid-area: queue;
+}
+.activity {
+  grid-area: activity;
 }
 
+/* As high as the queue beside it: the last card takes what is left. */
 .side {
-  display: grid;
-  align-content: start;
-  gap: 20px;
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
-.follow-ups {
-  padding: 12px 14px;
-  border: 1px solid var(--paper-line);
-  border-radius: var(--radius);
-  background: var(--paper);
+.side > :last-child {
+  flex: 1;
 }
 
-.follow-ups h2 {
-  padding-bottom: 2px;
-  color: var(--paper-ink);
-}
-
-.follow-ups li {
-  padding: 5px 0;
-}
-
-.follow-ups li:last-child {
-  padding-bottom: 0;
-}
-
-.follow-ups li app-icon,
-.follow-ups p,
-.follow-ups .none {
-  color: var(--paper-ink);
-}
-
-.follow-ups .due app-icon {
-  color: var(--pending);
-}
-
-.follow-ups .due p {
-  font-weight: 600;
-}
-
-.activity app-icon {
-  margin-top: 2px;
-  color: var(--ink-faint);
-}
-
-.activity .approved {
-  color: var(--approved);
-}
-.activity .merged {
-  color: var(--merged);
-}
-.activity .changes_requested {
-  color: var(--changes);
-}
-.activity .commented {
-  color: var(--commented);
-}
-
-@container page (max-width: 860px) {
+@container page (max-width: 980px) {
   .dashboard {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template:
+      'header header'
+      'numbers numbers'
+      'velocity velocity'
+      'ring cycle-time'
+      'queue queue'
+      'side side'
+      'activity activity'
+      / minmax(0, 1fr) minmax(0, 1fr);
   }
-  .cards {
-    gap: 8px;
+  .side {
+    flex-direction: row;
   }
-  .cards a {
-    padding: 10px 11px;
+  .side > * {
+    flex: 1;
   }
 }

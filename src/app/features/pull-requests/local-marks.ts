@@ -37,9 +37,9 @@ import { PrOverview } from './overview';
       align-items: center;
       gap: 4px;
       padding: 0 7px 0 5px;
-      border: 1px solid var(--paper-line);
+      border: 1px solid var(--own-line);
       border-radius: 10px;
-      background: var(--paper);
+      background: var(--own);
       color: var(--ink);
       font-size: 0.71875rem;
       line-height: 18px;
@@ -48,7 +48,7 @@ import { PrOverview } from './overview';
     }
     .mark app-icon,
     .note {
-      color: var(--paper-ink);
+      color: var(--own-ink);
     }
     .note {
       display: inline-flex;

@@ -41,6 +41,15 @@ describe('the widget', () => {
     expect(numbers(app)).toEqual(['2 for you', '4 open', '3 to review']);
   });
 
+  it('leaves the pictures of people alone, because it shows nobody', async () => {
+    const pictures = vi.spyOn(FakeBackend.prototype, 'avatars');
+    const app = await AppDriver.openWidget(threePullRequests);
+    app.backend.report({ isRunning: true });
+    app.backend.report({ isRunning: false });
+    await app.settle();
+    expect(pictures).not.toHaveBeenCalled();
+  });
+
   it('opens the list behind a number, or PRFlow as it was', async () => {
     const app = await AppDriver.openWidget(threePullRequests);
     for (const name of ['1 for you', '3 open', '2 to review', 'Open PRFlow']) await app.click(app.button(name));

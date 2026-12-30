@@ -1,6 +1,14 @@
 // A stand-in for the parts of GitHub's REST API that PRFlow reads. It serves made-up data on this PC only.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+
+/** What everyone looks like who uploaded a picture: the icon of PRFlow. */
+const PICTURE = readFileSync(new URL('../src-tauri/icons/128x128.png', import.meta.url));
+/** What GitHub makes up for everyone else. It says that it is 420 pixels wide and high, whatever was asked for. */
+const PATTERN = Buffer.from(PICTURE);
+PATTERN.writeUInt32BE(420, 16);
+PATTERN.writeUInt32BE(420, 20);
 
 export async function startGitHub() {
   const github = {
@@ -8,12 +16,16 @@ export async function startGitHub() {
     user: { id: 1, login: 'mona', name: 'Mona Lisa', type: 'User' },
     repositories: [],
     pullRequests: [],
+    /** Who uploaded a picture. */
+    pictured: ['mona', 'priya'],
     /** Which repositories the token covers. */
     covers: () => true,
     /** Ids of organizations with single sign-on that the token is not authorized for. */
     leftOut: [],
-    /** Every request that came in: its path, whether the token was right, and the answer's status. */
+    /** Every request that came in: its path and query, whether the token was right, and the answer's status. */
     requests: [],
+    /** The same for pictures: whose, in which size, and whether a token came along. */
+    pictureRequests: [],
     /** Small, so that every list has to be paged. */
     pageSize: 2,
     /** How long every answer takes, in milliseconds. */
@@ -24,18 +36,23 @@ export async function startGitHub() {
 
   const server = createServer(async (request, response) => {
     if (github.delay) await new Promise((resolve) => setTimeout(resolve, github.delay));
+    if (request.socket.destroyed) return; // whoever asked was closed meanwhile
     if (github.isDown) {
       request.socket.destroy();
       return;
     }
     const url = new URL(request.url, github.url);
+    if (url.pathname.startsWith('/u/')) {
+      sendPicture(github, url, request.headers, response);
+      return;
+    }
     const authorized = request.headers.authorization === `Bearer ${github.token}`;
     const {
       status,
       body,
       headers = {},
     } = authorized ? answer(github, url, request.headers) : { status: 401, body: { message: 'Bad credentials' } };
-    github.requests.push({ path: url.pathname, authorized, status });
+    github.requests.push({ path: url.pathname, query: url.searchParams, authorized, status });
     response.writeHead(status, {
       'content-type': 'application/json; charset=utf-8',
       'x-ratelimit-limit': '5000',
@@ -43,7 +60,9 @@ export async function startGitHub() {
       'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 3000),
       ...headers,
     });
-    response.end(status === 304 ? undefined : JSON.stringify(body));
+    const withPictures = (_, value) =>
+      value?.login ? { ...value, avatar_url: `${github.url}u/${value.login}?v=4` } : value;
+    response.end(status === 304 ? undefined : JSON.stringify(body, withPictures));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   github.url = `http://127.0.0.1:${server.address().port}/`;
@@ -52,6 +71,14 @@ export async function startGitHub() {
     server.close();
   };
   return github;
+}
+
+/** Pictures are there for everyone, so they take no token and do not count against the limit. */
+function sendPicture(github, url, headers, response) {
+  const login = url.pathname.slice('/u/'.length);
+  github.pictureRequests.push({ login, size: url.searchParams.get('s'), hasToken: 'authorization' in headers });
+  response.writeHead(200, { 'content-type': 'image/png', etag: `"${login}"` });
+  response.end(github.pictured.includes(login) ? PICTURE : PATTERN);
 }
 
 function answer(github, url, headers) {
@@ -68,8 +95,9 @@ function answer(github, url, headers) {
   const inRepository = github.pullRequests.filter((pr) => pr.base.repo.full_name === `${owner}/${name}`);
   if (!number) {
     if (!github.repositories.some((repo) => repo.full_name === `${owner}/${name}`)) return NOT_FOUND;
-    const open = inRepository.filter((pr) => pr.state === 'open').map(withoutReviews);
-    const listed = paged(github, url, open);
+    const asked = inRepository.filter((pr) => pr.state === (url.searchParams.get('state') ?? 'open'));
+    if (url.searchParams.get('sort') === 'updated') asked.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const listed = paged(github, url, asked.map(withoutReviews));
     const etag = `"${createHash('sha256').update(JSON.stringify(listed)).digest('hex')}"`;
     return headers['if-none-match'] === etag
       ? { status: 304, headers: { etag } }
@@ -98,6 +126,7 @@ function paged({ pageSize }, url, items) {
 }
 
 export const hoursAgo = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
+export const daysAgo = (days) => hoursAgo(days * 24);
 
 const account = (login) => ({ login, type: login.endsWith('[bot]') ? 'Bot' : 'User' });
 
@@ -134,4 +163,16 @@ export function pullRequest(id, repo, number, title, { author, requested = [], r
     })),
     ...more,
   };
+}
+
+/** One that was merged or closed so many days ago, and nothing has happened on it since. */
+export function pastPullRequest(id, repo, number, title, { opened, merged, closed = merged, ...more }) {
+  return pullRequest(id, repo, number, title, {
+    state: 'closed',
+    created_at: daysAgo(opened),
+    updated_at: daysAgo(closed),
+    closed_at: daysAgo(closed),
+    merged_at: merged === undefined ? null : daysAgo(merged),
+    ...more,
+  });
 }

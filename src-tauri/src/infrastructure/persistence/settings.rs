@@ -60,7 +60,7 @@ mod tests {
         let defaults = Settings {
             sync_interval_minutes: 10,
             stale_after_days: 7,
-            theme: Theme::System,
+            theme: Theme::Dark,
             show_widget: true,
         };
         assert_eq!(db.with(|c| load(c)).unwrap(), defaults);
@@ -68,7 +68,7 @@ mod tests {
         let changed = Settings {
             sync_interval_minutes: 0,
             stale_after_days: 30,
-            theme: Theme::Dark,
+            theme: Theme::Light,
             show_widget: false,
         };
         db.write(|c| save(c, changed)).unwrap();

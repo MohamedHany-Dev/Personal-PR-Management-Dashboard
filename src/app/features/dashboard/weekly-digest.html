@@ -1,0 +1,46 @@
+<section app-panel icon="calendar" heading="Weekly digest" [about]="range()">
+  <button type="button" class="button action" (click)="copy()">
+    <app-icon [name]="isCopied() ? 'check' : 'copy'" />{{ isCopied() ? 'Copied' : 'Copy' }}
+  </button>
+  <div class="week">
+    <p>Merged this week</p>
+    &ngsp;
+    <strong>{{ merged() }}</strong>&ngsp;
+    <p class="change" [class]="change().id"><app-icon [name]="change().icon" />{{ change().text }}</p>
+  </div>
+  <dl>
+    <div class="opened">
+      <app-icon name="pull" />
+      <dt>Open</dt>
+      &ngsp;
+      <dd>
+        <strong>{{ open() }}</strong>&ngsp;
+        {{ draftsText() }}
+      </dd>
+    </div>
+    <div class="time">
+      <app-icon name="clock" />
+      <dt>Avg cycle time</dt>
+      &ngsp;
+      <dd>
+        @if (cycleTime(); as length) {
+          <strong>{{ length }}</strong>
+        } @else {
+          none merged
+        }
+      </dd>
+    </div>
+    <div class="review">
+      <app-icon name="review" />
+      <dt>Avg time to first review</dt>
+      &ngsp;
+      <dd>
+        @if (firstReview(); as length) {
+          <strong>{{ length }}</strong>
+        } @else {
+          none reviewed
+        }
+      </dd>
+    </div>
+  </dl>
+</section>

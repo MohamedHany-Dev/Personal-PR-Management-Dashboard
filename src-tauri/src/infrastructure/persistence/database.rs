@@ -14,6 +14,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0001_initial.sql"),
     include_str!("../../../migrations/0002_github_labels.sql"),
     include_str!("../../../migrations/0003_widget.sql"),
+    include_str!("../../../migrations/0004_avatars.sql"),
+    include_str!("../../../migrations/0005_history.sql"),
 ];
 
 pub struct Database {
@@ -108,6 +110,7 @@ mod tests {
     use super::*;
     use crate::domain::error::ErrorKind;
     use crate::domain::settings::Theme;
+    use crate::infrastructure::persistence::repositories::{self, Bookmark};
     use crate::infrastructure::persistence::settings;
 
     const FIRST: &[&str] = &[MIGRATIONS[0]];
@@ -225,7 +228,7 @@ mod tests {
             .unwrap();
         drop(before);
 
-        let after = Database::open(&path).unwrap();
+        let after = Database::open_with(&path, &MIGRATIONS[..2]).unwrap();
         // With the etag, GitHub would say "not modified" and never send the labels.
         assert_eq!(
             number(&after, "SELECT count(*) FROM sync_state WHERE etag IS NOT NULL"),
@@ -277,6 +280,86 @@ mod tests {
         assert!(settings.show_widget);
         assert_eq!(place, None, "nobody has moved it yet");
         assert!(folder.path().join("prflow.v2.bak.db").exists());
+    }
+
+    #[test]
+    fn data_from_before_the_pictures_is_kept_and_asked_for_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("prflow.db");
+        let before = Database::open_with(&path, &MIGRATIONS[..3]).unwrap();
+        before
+            .with(|c| {
+                c.execute_batch(
+                    "INSERT INTO monitored_repositories (id, owner, name, is_private, is_enabled, added_at) VALUES (1, 'acme', 'api', 0, 1, 'x');
+                     INSERT INTO sync_state (repository_id, last_success_at, etag) VALUES (1, '2026-12-01T00:00:00Z', 'v1');
+                     INSERT INTO pull_requests (github_id, repository_id, number, title, html_url, state, is_draft, created_at, updated_at, head_branch, base_branch, last_synced_at, reviews_synced_for)
+                         VALUES (5, 1, 12, 't', 'u', 'open', 0, 'x', 'x', 'h', 'b', 'x', 'x');
+                     INSERT INTO pull_request_reviews (github_id, pull_request_id, reviewer_login, is_bot, state) VALUES (9, 5, 'ana', 0, 'approved');
+                     INSERT INTO pull_request_metadata (pull_request_id, notes, updated_at) VALUES (5, 'mine', 'x');",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        drop(before);
+
+        let after = Database::open_with(&path, &MIGRATIONS[..4]).unwrap();
+        for (expected, what) in [
+            // GitHub names a picture only together with the pull request or the review.
+            (0, "sync_state WHERE etag IS NOT NULL"),
+            (0, "pull_requests WHERE reviews_synced_for IS NOT NULL"),
+            (1, "sync_state WHERE last_success_at LIKE '2026%'"),
+            (1, "pull_request_reviews WHERE reviewer_login = 'ana'"),
+            (1, "pull_request_metadata WHERE notes = 'mine'"),
+            (0, "avatars"),
+        ] {
+            assert_eq!(
+                number(&after, &format!("SELECT count(*) FROM {what}")),
+                expected,
+                "{what}"
+            );
+        }
+        assert!(folder.path().join("prflow.v3.bak.db").exists());
+    }
+
+    #[test]
+    fn data_from_before_the_history_is_kept_and_only_the_history_is_asked_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("prflow.db");
+        let before = Database::open_with(&path, &MIGRATIONS[..4]).unwrap();
+        before
+            .with(|c| {
+                c.execute_batch(
+                    "INSERT INTO monitored_repositories (id, owner, name, is_private, is_enabled, added_at) VALUES (1, 'acme', 'api', 0, 1, 'x');
+                     INSERT INTO sync_state (repository_id, last_success_at, etag) VALUES (1, '2026-12-01T00:00:00Z', 'v1');",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        drop(before);
+
+        let after = Database::open(&path).unwrap();
+        let targets = after.with(|c| repositories::sync_targets(c)).unwrap();
+        let expected = Bookmark {
+            etag: Some("v1".into()),
+            closed_etag: None,
+            closed_read_to: None,
+        };
+        assert_eq!(targets[0].bookmark, expected);
+        assert!(folder.path().join("prflow.v4.bak.db").exists());
+    }
+
+    #[test]
+    fn the_window_becomes_dark_unless_light_was_chosen() {
+        for (before, after) in [("system", Theme::Dark), ("light", Theme::Light), ("dark", Theme::Dark)] {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("prflow.db");
+            Database::open_with(&path, &MIGRATIONS[..4])
+                .unwrap()
+                .with(|c| Ok(c.execute("UPDATE app_settings SET theme = ?1", [before])?))
+                .unwrap();
+            let settings = Database::open(&path).unwrap().with(|c| settings::load(c)).unwrap();
+            assert_eq!(settings.theme, after, "{before}");
+        }
     }
 
     #[test]

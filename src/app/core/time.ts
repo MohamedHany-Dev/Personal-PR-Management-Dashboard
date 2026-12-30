@@ -15,6 +15,18 @@ export function formatAge(since: string, now: number): string {
   return `${Math.floor(age / DAY)} d`;
 }
 
+/** How long something took, such as "2d 3h". Calendar time, weekends included. */
+export function formatDuration(length: number): string {
+  if (length < MINUTE) return '<1m';
+  const minutes = Math.round(length / MINUTE);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(length / HOUR);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days >= 10) return `${Math.round(hours / 24)}d`;
+  return hours % 24 ? `${days}d ${hours % 24}h` : `${days}d`;
+}
+
 /** A past or future moment, such as "3 hours ago" or "in 2 days". */
 export function formatRelative(at: string, now: number): string {
   const distance = Date.parse(at) - now;

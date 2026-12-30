@@ -7,6 +7,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use tokio::sync::Notify;
 
+use super::avatars;
 use super::connection;
 use super::context::AppContext;
 use super::sync::sync_all;
@@ -116,6 +117,10 @@ impl Scheduler {
             });
         })
         .await;
+        if report.stopped_by.is_none() {
+            // Everything that matters is in by now, so a failure here is not worth a message.
+            let _ = avatars::refresh(&self.ctx).await;
+        }
         // Having no account yet is where everyone starts, not a failure.
         let error = report
             .stopped_by
@@ -203,11 +208,12 @@ mod tests {
     use crate::domain::error::ErrorKind;
     use crate::domain::settings::{Settings, Theme};
     use crate::infrastructure::github::GitHubUser;
-    use crate::infrastructure::persistence::{account, settings};
-    use crate::test_support::{World, token};
+    use crate::infrastructure::persistence::{account, avatars, settings};
+    use crate::test_support::{World, png, pull_request_json, token};
     use chrono::TimeDelta;
     use serde_json::json;
     use std::time::Duration;
+    use url::Url;
     use wiremock::matchers::path;
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -338,8 +344,14 @@ mod tests {
             self.until("no further run", |s| !s.is_running).await;
         }
 
+        /// Every run asks once for the list of open pull requests.
         async fn runs(&self) -> usize {
-            self.server.received_requests().await.unwrap().len()
+            let requests = self.server.received_requests().await.unwrap();
+            let is_open_list = |url: &Url| {
+                url.query_pairs()
+                    .any(|(name, value)| name == "state" && value == "open")
+            };
+            requests.iter().filter(|request| is_open_list(&request.url)).count()
         }
 
         fn save_interval(&self, sync_interval_minutes: u32) {
@@ -378,6 +390,52 @@ mod tests {
                 .any(|s| s.is_running && s.total == 1 && s.current_repository.as_deref() == Some("acme/api"))
         );
         assert_eq!(history.last(), Some(&status), "listeners know what status() says");
+    }
+
+    /// acme/api with one pull request by mona, whose picture GitHub answers like this.
+    async fn world_with_picture(answer: ResponseTemplate) -> World {
+        let world = World::connected().await;
+        let mut pr = pull_request_json(12);
+        pr["user"]["avatar_url"] = json!(format!("{}/u/7", world.server.uri()));
+        for (at, response) in [
+            (
+                "/repos/acme/api/pulls",
+                ResponseTemplate::new(200).set_body_json(json!([pr])),
+            ),
+            (
+                "/repos/acme/api/pulls/12/reviews",
+                ResponseTemplate::new(200).set_body_json(json!([])),
+            ),
+            ("/u/7", answer),
+        ] {
+            Mock::given(path(at)).respond_with(response).mount(&world.server).await;
+        }
+        world
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_pictures_are_there_when_a_sync_ends() {
+        let picture = ResponseTemplate::new(200).set_body_raw(png(80), "image/png");
+        let world = world_with_picture(picture.set_delay(Duration::from_millis(80))).await;
+        let running = Running::start(world, Duration::ZERO).await;
+        running
+            .until("the end of the first run", |s| s.last_success_at.is_some())
+            .await;
+
+        let found = running.ctx.db.with(|c| avatars::list(c)).unwrap();
+        assert_eq!(found.iter().map(|a| a.login.as_str()).collect::<Vec<_>>(), ["mona"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_missing_picture_is_not_a_failed_sync() {
+        let world = world_with_picture(ResponseTemplate::new(500)).await;
+        let running = Running::start(world, Duration::ZERO).await;
+        running.until_idle().await;
+        let requests = running.server.received_requests().await.unwrap();
+        assert!(requests.iter().any(|request| request.url.path() == "/u/7"));
+        assert_eq!(running.scheduler.status().error, None);
+        running.until("a plan", |s| s.next_sync_at.is_some()).await;
+        assert_eq!(minutes_until(running.scheduler.status().next_sync_at), 10);
     }
 
     #[tokio::test(flavor = "multi_thread")]

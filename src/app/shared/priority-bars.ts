@@ -31,7 +31,7 @@ const LEVEL: Record<Priority, number> = { none: 0, low: 1, medium: 2, high: 3, c
       height: 16px;
     }
     rect {
-      fill: var(--paper-line-strong);
+      fill: var(--own-line-strong);
       opacity: 0.35;
     }
     .on {

@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use url::Url;
 
 use super::dto::{ErrorDto, PullRequestDto, RepositoryDto, ReviewDto, UserDto};
+use crate::domain::avatar::{self, AvatarUrls};
 use crate::domain::error::{AppError, ErrorKind, Result};
 use crate::domain::pull_request::{PullRequest, Review};
 use crate::domain::repository::{AccessibleRepositories, RepoRef};
@@ -20,6 +21,13 @@ pub const GITHUB_API: &str = "https://api.github.com/";
 
 const API_VERSION: &str = "2026-03-10";
 const PAGE_SIZE: &str = "100"; // the most GitHub allows
+
+/// Pixels, in both directions. Twice as many as the largest place for a picture, for sharp screens.
+const AVATAR_SIZE: &str = "80";
+/// Bytes. GitHub accepts no larger ones either.
+const LARGEST_AVATAR: usize = 1024 * 1024;
+/// A sync waits for the pictures, but not for long.
+const AVATAR_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Pauses before the second and the third attempt.
 const RETRY_DELAYS: [Duration; 2] = if cfg!(test) {
@@ -44,7 +52,7 @@ pub struct RateLimit {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum OpenPullRequests {
+pub enum Listing {
     /// Nothing changed since the list that came with the given ETag.
     NotModified,
     Listed(PullRequestList),
@@ -53,11 +61,29 @@ pub enum OpenPullRequests {
 #[derive(Debug, PartialEq, Eq)]
 pub struct PullRequestList {
     pub pull_requests: Vec<PullRequest>,
-    /// Present only when the whole list fitted on one page. A change on page two
-    /// leaves page one untouched, so its ETag alone proves nothing about the rest.
+    /// With it, the next request finds out whether anything in the list has changed.
+    /// `None` when it could not tell.
     pub etag: Option<String>,
     /// The id and current name of the repository that answered, when the list says.
     pub repository: Option<(i64, RepoRef)>,
+    pub avatar_urls: AvatarUrls,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReviewList {
+    pub reviews: Vec<Review>,
+    pub avatar_urls: AvatarUrls,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Avatar {
+    /// Still the one that came with the given ETag.
+    NotModified,
+    /// No `image` for someone who never uploaded one.
+    Found {
+        image: Option<Vec<u8>>,
+        etag: Option<String>,
+    },
 }
 
 pub struct GitHubClient {
@@ -113,40 +139,37 @@ impl GitHubClient {
         token: &SecretString,
         repo: &RepoRef,
         etag: Option<&str>,
-    ) -> Result<OpenPullRequests> {
+    ) -> Result<Listing> {
         // Ordered by creation: an update while we are paging cannot move a pull
         // request from a page we have not read to one we have.
-        let query = [
-            ("state", "open"),
-            ("sort", "created"),
-            ("direction", "desc"),
-            ("per_page", PAGE_SIZE),
-        ];
-        let url = self.url(&["repos", repo.owner(), repo.name(), "pulls"], &query);
-
-        let first = self.get(token, url, etag).await?;
+        let first = self.get(token, self.list_of("open", "created", repo), etag).await?;
         if first.status() == StatusCode::NOT_MODIFIED {
-            return Ok(OpenPullRequests::NotModified);
+            return Ok(Listing::NotModified);
         }
-        let mut etag = first
-            .headers()
-            .get(ETAG)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let next = self.next_page(&first)?;
-        let mut found: Vec<PullRequestDto> = read(first).await?;
-        if let Some(next) = next {
-            etag = None;
-            found.extend(self.get_all::<PullRequestDto>(token, next).await?);
-        }
+        // A change on page two leaves page one untouched, so its ETag alone proves nothing about the rest.
+        let is_whole = self.next_page(&first)?.is_none();
+        let etag = etag_of(&first).filter(|_| is_whole);
+        listing(self.pages(token, first, |_| true).await?, etag)
+    }
 
-        let repository = found.first().map(PullRequestDto::repository).transpose()?;
-        let pull_requests = found.into_iter().map(Into::into).collect();
-        Ok(OpenPullRequests::Listed(PullRequestList {
-            pull_requests,
-            etag,
-            repository,
-        }))
+    /// Those that were merged or closed, as far as anything happened to them since `since`.
+    pub async fn closed_pull_requests(
+        &self,
+        token: &SecretString,
+        repo: &RepoRef,
+        since: DateTime<Utc>,
+        etag: Option<&str>,
+    ) -> Result<Listing> {
+        // The latest change first: whatever is new is on page one, so its ETag speaks for all pages.
+        let first = self.get(token, self.list_of("closed", "updated", repo), etag).await?;
+        if first.status() == StatusCode::NOT_MODIFIED {
+            return Ok(Listing::NotModified);
+        }
+        let etag = etag_of(&first);
+        let is_new = |pr: &PullRequestDto| pr.has_changed_since(since);
+        let mut found = self.pages(token, first, is_new).await?;
+        found.retain(is_new);
+        listing(found, etag)
     }
 
     pub async fn pull_request(&self, token: &SecretString, repo: &RepoRef, number: i64) -> Result<PullRequest> {
@@ -155,7 +178,7 @@ impl GitHubClient {
         Ok(read::<PullRequestDto>(response).await?.into())
     }
 
-    pub async fn reviews(&self, token: &SecretString, repo: &RepoRef, number: i64) -> Result<Vec<Review>> {
+    pub async fn reviews(&self, token: &SecretString, repo: &RepoRef, number: i64) -> Result<ReviewList> {
         let path = [
             "repos",
             repo.owner(),
@@ -165,12 +188,73 @@ impl GitHubClient {
             "reviews",
         ];
         let reviews: Vec<ReviewDto> = self.get_all(token, self.url(&path, &[("per_page", PAGE_SIZE)])).await?;
-        Ok(reviews.into_iter().map(Into::into).collect())
+        Ok(ReviewList {
+            avatar_urls: reviews.iter().filter_map(ReviewDto::avatar).collect(),
+            reviews: reviews.into_iter().map(Into::into).collect(),
+        })
+    }
+
+    /// Someone's picture, from the address GitHub gave for it. It takes no token to get one, so none
+    /// goes along. Tried only once, because the next sync asks again.
+    pub async fn avatar(&self, url: &str, etag: Option<&str>) -> Result<Avatar> {
+        let mut url = self.avatar_address(url)?;
+        url.query_pairs_mut().append_pair("s", AVATAR_SIZE);
+        let mut request = self.http.get(url).timeout(AVATAR_TIMEOUT);
+        if let Some(etag) = etag {
+            request = request.header(IF_NONE_MATCH, etag);
+        }
+        let mut response = request.send().await.map_err(|_| offline())?;
+        if response.status() == StatusCode::NOT_MODIFIED {
+            return Ok(Avatar::NotModified);
+        }
+
+        let etag = etag_of(&response);
+        let mut image = Vec::new();
+        while let Some(part) = response.chunk().await.map_err(|_| offline())?
+            && image.len() <= LARGEST_AVATAR
+        {
+            image.extend_from_slice(&part);
+        }
+        let is_picture = avatar::media_type(&image).is_some() && image.len() <= LARGEST_AVATAR;
+        if !response.status().is_success() || !is_picture {
+            return Err(AppError::new(ErrorKind::GithubUnavailable, "GitHub sent no picture."));
+        }
+        Ok(Avatar::Found {
+            image: Some(image).filter(|image| !avatar::is_generated(image)),
+            etag,
+        })
     }
 
     /// What GitHub said last about how many requests are left.
     pub fn rate_limit(&self) -> Option<RateLimit> {
         self.limits().allowance
+    }
+
+    fn list_of(&self, state: &str, sort: &str, repo: &RepoRef) -> Url {
+        let query = [
+            ("state", state),
+            ("sort", sort),
+            ("direction", "desc"),
+            ("per_page", PAGE_SIZE),
+        ];
+        self.url(&["repos", repo.owner(), repo.name(), "pulls"], &query)
+    }
+
+    /// The list that begins with this page, up to the first page whose last entry is not `wanted`.
+    async fn pages(
+        &self,
+        token: &SecretString,
+        first: Response,
+        wanted: impl Fn(&PullRequestDto) -> bool,
+    ) -> Result<Vec<PullRequestDto>> {
+        let mut next = self.next_page(&first)?;
+        let mut found: Vec<PullRequestDto> = read(first).await?;
+        while let Some(url) = next.filter(|_| found.last().is_some_and(&wanted)) {
+            let page = self.get(token, url, None).await?;
+            next = self.next_page(&page)?;
+            found.extend(read::<Vec<PullRequestDto>>(page).await?);
+        }
+        Ok(found)
     }
 
     async fn get_all<T: DeserializeOwned>(&self, token: &SecretString, first: Url) -> Result<Vec<T>> {
@@ -267,6 +351,16 @@ impl GitHubClient {
         })
     }
 
+    /// Refuses everything but GitHub's own servers.
+    fn avatar_address(&self, url: &str) -> Result<Url> {
+        let is_github = |url: &Url| {
+            let host = url.host_str().unwrap_or_default();
+            url.origin() == self.base_url.origin()
+                || (url.scheme() == "https" && host.ends_with(".githubusercontent.com"))
+        };
+        url.parse().ok().filter(is_github).ok_or_else(untrusted_address)
+    }
+
     /// The address of the next page. Refuses any other host: the token goes along with the request.
     fn next_page(&self, response: &Response) -> Result<Option<Url>> {
         let Some(link) = response.headers().get(LINK).and_then(|value| value.to_str().ok()) else {
@@ -280,10 +374,7 @@ impl GitHubClient {
         let Some(next) = next else { return Ok(None) };
         match next.parse::<Url>() {
             Ok(url) if url.origin() == self.base_url.origin() => Ok(Some(url)),
-            _ => Err(AppError::new(
-                ErrorKind::Internal,
-                "GitHub pointed to an address PRFlow does not trust.",
-            )),
+            _ => Err(untrusted_address()),
         }
     }
 
@@ -327,6 +418,15 @@ impl GitHubClient {
     }
 }
 
+fn listing(found: Vec<PullRequestDto>, etag: Option<String>) -> Result<Listing> {
+    Ok(Listing::Listed(PullRequestList {
+        repository: found.first().map(PullRequestDto::repository).transpose()?,
+        avatar_urls: found.iter().flat_map(PullRequestDto::avatars).collect(),
+        pull_requests: found.into_iter().map(Into::into).collect(),
+        etag,
+    }))
+}
+
 async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
     response.json().await.map_err(|error| {
         if error.is_decode() {
@@ -335,6 +435,11 @@ async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
             offline()
         }
     })
+}
+
+fn etag_of(response: &Response) -> Option<String> {
+    let etag = response.headers().get(ETAG)?;
+    etag.to_str().ok().map(str::to_owned)
 }
 
 /// The ids of the organizations GitHub left out of an answer, because the token is not authorized
@@ -375,6 +480,13 @@ fn rate_limited(until: DateTime<Utc>) -> AppError {
     AppError::new(ErrorKind::RateLimited, "GitHub's request limit is used up for now.").retry_at(until)
 }
 
+fn untrusted_address() -> AppError {
+    AppError::new(
+        ErrorKind::Internal,
+        "GitHub pointed to an address PRFlow does not trust.",
+    )
+}
+
 fn offline() -> AppError {
     AppError::new(
         ErrorKind::Offline,
@@ -395,7 +507,9 @@ mod tests {
     use super::*;
     use crate::domain::error::ErrorKind;
     use crate::domain::pull_request::{GitHubLabel, PullRequestState, RequestedReviewer, ReviewState, ReviewerKind};
-    use crate::test_support::{TOKEN, pull_request_json, repository_json, review_json, token};
+    use crate::test_support::{
+        TOKEN, days_ago, merged_json, png, pull_request_json, repository_json, review_json, server_that_hangs_up, token,
+    };
     use serde_json::json;
     use wiremock::matchers::{header, header_exists, method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -424,10 +538,10 @@ mod tests {
         server.received_requests().await.unwrap().len()
     }
 
-    fn list(result: OpenPullRequests) -> PullRequestList {
+    fn list(result: Listing) -> PullRequestList {
         match result {
-            OpenPullRequests::Listed(list) => list,
-            OpenPullRequests::NotModified => panic!("expected a list"),
+            Listing::Listed(list) => list,
+            Listing::NotModified => panic!("expected a list"),
         }
     }
 
@@ -621,16 +735,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_dropped_connection_is_offline() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            while let Ok((socket, _)) = listener.accept().await {
-                drop(socket);
-            }
-        });
-
+        let address = server_that_hangs_up().await;
         let client = GitHubClient::new(address.parse().unwrap()).unwrap();
         let error = client.authenticated_user(&token()).await.unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Offline);
+        let error = client.avatar(&format!("{address}/u/7"), None).await.unwrap_err();
         assert_eq!(error.kind, ErrorKind::Offline);
     }
 
@@ -763,7 +872,7 @@ mod tests {
             .open_pull_requests(&token(), &repo(), Some("\"abc\""))
             .await
             .unwrap();
-        assert_eq!(result, OpenPullRequests::NotModified);
+        assert_eq!(result, Listing::NotModified);
     }
 
     #[tokio::test]
@@ -817,6 +926,70 @@ mod tests {
             [12, 11]
         );
         assert_eq!(found.etag, None);
+    }
+
+    /// The pull requests that are no longer open, on three pages. The last one must not be asked for.
+    async fn answer_closed(server: &MockServer) {
+        let pages = [
+            json!([merged_json(9, 1), merged_json(8, 5)]),
+            json!([merged_json(7, 9), merged_json(6, 40)]),
+        ];
+        for (page, body) in (1..).zip(pages) {
+            let next = format!(
+                "<{}/repos/acme/api/pulls?page={}>; rel=\"next\"",
+                server.uri(),
+                page + 1
+            );
+            let answer = ok(body)
+                .insert_header("link", next)
+                .insert_header("etag", format!("\"page {page}\""));
+            let at = Mock::given(path("/repos/acme/api/pulls"));
+            let at = if page == 1 {
+                at.and(query_param("state", "closed"))
+                    .and(query_param("sort", "updated"))
+                    .and(query_param("direction", "desc"))
+                    .and(query_param("per_page", "100"))
+            } else {
+                at.and(query_param("page", page.to_string()))
+            };
+            at.respond_with(answer).mount(server).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_closed_pull_requests_only_as_far_back_as_asked() {
+        let server = MockServer::start().await;
+        answer_closed(&server).await;
+
+        let found = client(&server)
+            .closed_pull_requests(&token(), &repo(), days_ago(20), None)
+            .await;
+        let found = list(found.unwrap());
+        let numbers: Vec<i64> = found.pull_requests.iter().map(|p| p.number).collect();
+        assert_eq!(numbers, [9, 8, 7]);
+        assert_eq!(found.pull_requests[0].state, PullRequestState::Merged);
+        assert_eq!(found.repository, Some((1, repo())));
+        assert_eq!(requests(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn one_page_of_closed_pull_requests_tells_whether_anything_is_new() {
+        let server = MockServer::start().await;
+        answer_closed(&server).await;
+        let read = async |etag: Option<&'static str>| {
+            let client = client(&server);
+            client.closed_pull_requests(&token(), &repo(), days_ago(3), etag).await
+        };
+        // Whatever happens to one of them moves it to the top of the first page.
+        assert_eq!(list(read(None).await.unwrap()).etag.as_deref(), Some("\"page 1\""));
+        assert_eq!(requests(&server).await, 1);
+
+        Mock::given(header("if-none-match", "\"page 1\""))
+            .respond_with(ResponseTemplate::new(304))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        assert_eq!(read(Some("\"page 1\"")).await.unwrap(), Listing::NotModified);
     }
 
     #[tokio::test]
@@ -899,7 +1072,9 @@ mod tests {
         let client = client(&server);
 
         assert_eq!(client.pull_request(&token(), &repo(), 12).await.unwrap().author, None);
-        assert_eq!(client.reviews(&token(), &repo(), 12).await.unwrap()[0].reviewer, None);
+        let found = client.reviews(&token(), &repo(), 12).await.unwrap();
+        assert_eq!(found.reviews[0].reviewer, None);
+        assert_eq!(found.avatar_urls, AvatarUrls::new());
     }
 
     #[tokio::test]
@@ -923,7 +1098,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let reviews = client(&server).reviews(&token(), &repo(), 12).await.unwrap();
+        let reviews = client(&server).reviews(&token(), &repo(), 12).await.unwrap().reviews;
         let states: Vec<_> = reviews.iter().map(|r| r.state).collect();
         assert_eq!(
             states,
@@ -938,6 +1113,147 @@ mod tests {
         );
         assert_eq!(reviews.iter().filter(|r| r.is_bot).count(), 1);
         assert_eq!(reviews[3].submitted_at, None);
+    }
+
+    // Pictures ---------------------------------------------------------------
+
+    fn person(login: &str, avatar_url: &str) -> serde_json::Value {
+        json!({ "id": 1, "login": login, "type": "User", "avatar_url": avatar_url })
+    }
+
+    fn urls<const N: usize>(expected: [(&str, &str); N]) -> AvatarUrls {
+        expected.map(|(login, url)| (login.into(), url.into())).into()
+    }
+
+    #[tokio::test]
+    async fn says_where_the_pictures_of_authors_and_reviewers_are() {
+        let server = MockServer::start().await;
+        let mut first = pull_request_json(12);
+        first["user"] = person("mona", "https://pictures/mona");
+        first["requested_reviewers"] =
+            json!([person("ana", "https://pictures/ana"), { "login": "new", "type": "User" }]);
+        first["requested_teams"] = json!([{ "id": 3, "name": "Platform", "slug": "platform" }]);
+        let mut second = pull_request_json(13);
+        second["user"] = json!(null); // a deleted account
+        let mut third = pull_request_json(14);
+        third["user"] = person("mona", "https://pictures/mona");
+        Mock::given(path("/repos/acme/api/pulls"))
+            .respond_with(ok(json!([first, second, third])))
+            .mount(&server)
+            .await;
+        let mut review = review_json(1, "ben", "APPROVED");
+        review["user"] = person("ben", "https://pictures/ben");
+        Mock::given(path("/repos/acme/api/pulls/12/reviews"))
+            .respond_with(ok(json!([review])))
+            .mount(&server)
+            .await;
+        let client = client(&server);
+
+        let found = list(client.open_pull_requests(&token(), &repo(), None).await.unwrap());
+        assert_eq!(
+            found.avatar_urls,
+            urls([("ana", "https://pictures/ana"), ("mona", "https://pictures/mona")])
+        );
+        let found = client.reviews(&token(), &repo(), 12).await.unwrap();
+        assert_eq!(found.avatar_urls, urls([("ben", "https://pictures/ben")]));
+    }
+
+    /// Answers with this at the address the tests use for a picture.
+    async fn answer_avatar(server: &MockServer, response: ResponseTemplate) -> String {
+        Mock::given(path("/u/7")).respond_with(response).mount(server).await;
+        format!("{}/u/7?v=4", server.uri())
+    }
+
+    fn picture(bytes: Vec<u8>) -> ResponseTemplate {
+        ResponseTemplate::new(200)
+            .set_body_raw(bytes, "image/png")
+            .insert_header("etag", "\"p1\"")
+    }
+
+    #[tokio::test]
+    async fn downloads_a_small_picture_without_showing_the_token() {
+        let server = MockServer::start().await;
+        let url = answer_avatar(&server, picture(png(80))).await;
+
+        let found = client(&server).avatar(&url, None).await.unwrap();
+        assert_eq!(
+            found,
+            Avatar::Found {
+                image: Some(png(80)),
+                etag: Some("\"p1\"".into())
+            }
+        );
+        let request = &server.received_requests().await.unwrap()[0];
+        assert_eq!(request.url.query(), Some("v=4&s=80"));
+        assert!(!request.headers.contains_key("authorization"));
+    }
+
+    #[tokio::test]
+    async fn a_picture_that_is_still_the_same_is_not_sent_again() {
+        let server = MockServer::start().await;
+        Mock::given(path("/u/7"))
+            .and(header("if-none-match", "\"p1\""))
+            .respond_with(ResponseTemplate::new(304))
+            .mount(&server)
+            .await;
+        let url = format!("{}/u/7?v=4", server.uri());
+        assert_eq!(
+            client(&server).avatar(&url, Some("\"p1\"")).await.unwrap(),
+            Avatar::NotModified
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pattern_made_by_github_is_no_picture() {
+        let server = MockServer::start().await;
+        let url = answer_avatar(&server, picture(png(420))).await;
+        assert_eq!(
+            client(&server).avatar(&url, None).await.unwrap(),
+            Avatar::Found {
+                image: None,
+                etag: Some("\"p1\"".into())
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_someones_picture_is_an_error() {
+        for answer in [
+            ResponseTemplate::new(200).set_body_string("<html>Sign in to Wi-Fi</html>"),
+            picture([png(80), vec![0; 1024 * 1024]].concat()), // larger than GitHub accepts
+            ResponseTemplate::new(404),
+            ResponseTemplate::new(503),
+        ] {
+            let server = MockServer::start().await;
+            let url = answer_avatar(&server, answer).await;
+            let error = client(&server).avatar(&url, None).await.unwrap_err();
+            assert_ne!(error.kind, ErrorKind::Offline);
+            assert_eq!(requests(&server).await, 1, "the next sync is soon enough to try again");
+        }
+    }
+
+    #[tokio::test]
+    async fn pictures_come_from_github_only() {
+        let client = GitHubClient::new(GITHUB_API.parse().unwrap()).unwrap();
+        for url in [
+            "https://avatars.githubusercontent.com/u/7?v=4",
+            "https://private-avatars.githubusercontent.com/u/7?jwt=abc&v=4",
+        ] {
+            assert!(client.avatar_address(url).is_ok(), "{url}");
+        }
+        for url in [
+            "http://avatars.githubusercontent.com/u/7",
+            "https://avatars.githubusercontent.com.example.org/u/7",
+            "https://avatars.githubusercontent.com@example.org/u/7",
+            "https://examplegithubusercontent.com/u/7",
+            "https://192.168.0.1/u/7",
+            "file:///C:/Windows/win.ini",
+            "/u/7",
+            "",
+        ] {
+            let error = client.avatar_address(url).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Internal, "{url}");
+        }
     }
 
     // Secrets ----------------------------------------------------------------

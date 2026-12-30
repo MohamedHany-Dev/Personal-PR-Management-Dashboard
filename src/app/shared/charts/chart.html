@@ -1,0 +1,105 @@
+<div class="scale" aria-hidden="true">
+  @for (tick of ticks(); track tick) {
+    <span>{{ tick ? format()(tick) : '0' }}</span>
+  }
+</div>
+<div
+  class="plot"
+  tabindex="0"
+  role="img"
+  [attr.aria-label]="label()"
+  (pointermove)="point($event)"
+  (pointerleave)="leave()"
+  (focus)="enter()"
+  (blur)="leave()"
+  (keydown)="press($event)"
+>
+  <div class="rules">
+    @for (tick of ticks(); track tick) {
+      <i></i>
+    }
+  </div>
+  @if (active(); as active) {
+    <i class="cursor" [style.left.%]="active.x"></i>
+  }
+  @if (kind() === 'lines') {
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+      @for (line of drawn(); track line.name) {
+        <path [class]="line.tone" [attr.d]="line.path" />
+      }
+    </svg>
+  }
+  @for (one of drawn(); track one.name) {
+    @for (point of one.points; track point.index) {
+      @if (kind() === 'lines') {
+        <i
+          class="dot"
+          [class]="one.tone"
+          [class.active]="point.index === active()?.index"
+          [style.left.%]="point.x"
+          [style.bottom.%]="point.y"
+        ></i>
+      } @else {
+        <i
+          class="column"
+          [class]="one.tone"
+          [class.faded]="active() && point.index !== active()!.index"
+          [style.left.%]="point.x"
+          [style.width.%]="62 / steps().length"
+          [style.height.%]="point.y"
+        ></i>
+      }
+    }
+  }
+  @if (active(); as active) {
+    <div class="tip" [class.late]="active.isLate" [style.left.%]="active.x">
+      <b>{{ active.fullName }}</b>&ngsp;
+      @for (one of active.values; track one.name) {
+        <span><i [class]="one.tone"></i>{{ one.name }}</span
+        >&ngsp;<strong>{{ one.value }}</strong
+        >&ngsp;
+      }
+      @if (active.detail) {
+        <small>{{ active.detail }}</small>
+      }
+    </div>
+  }
+</div>
+<div class="names" aria-hidden="true">
+  @for (step of steps(); track $index) {
+    <span [class.second]="($count - 1 - $index) % 2" [class.fourth]="($count - 1 - $index) % 4">{{ step.name }}</span>
+  }
+</div>
+@if (series().length > 1) {
+  <ul class="legend" aria-hidden="true">
+    @for (one of series(); track one.name) {
+      <li><i [class]="one.tone"></i>{{ one.name }}</li>
+    }
+  </ul>
+}
+<div class="visually-hidden">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">{{ unit() }}</th>
+        &ngsp;
+        @for (one of series(); track one.name) {
+          <th scope="col">{{ one.name }}</th>
+          &ngsp;
+        }
+      </tr>
+    </thead>
+    <tbody>
+      @for (step of steps(); track $index; let index = $index) {
+        <tr>
+          <th scope="row">{{ step.fullName }}</th>
+          &ngsp;
+          @for (one of series(); track one.name) {
+            <td>{{ write(one.values[index]) }}{{ step.detail ? ', ' + step.detail : '' }}</td>
+            &ngsp;
+          }
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>

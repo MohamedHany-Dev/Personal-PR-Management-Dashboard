@@ -1,0 +1,30 @@
+li {
+  padding: 5px 0;
+}
+
+li:last-child {
+  padding-bottom: 0;
+}
+
+li app-icon {
+  margin-top: 1px;
+}
+
+li app-icon,
+li p,
+.more,
+.none {
+  color: var(--own-ink);
+}
+
+.due app-icon {
+  color: var(--pending);
+}
+
+.due p {
+  font-weight: 600;
+}
+
+.more {
+  font-size: 0.75rem;
+}

@@ -85,20 +85,57 @@ li + li {
 li button,
 .unknown {
   display: grid;
-  align-content: center;
+  place-content: center;
   justify-items: center;
   width: 100%;
   height: 100%;
   padding: 0 4px;
 }
 
-li strong {
-  color: var(--ink);
-  font: 600 1.5rem/1.2 var(--font-display);
+li button {
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 2px 7px;
+  --tone: var(--ink-faint); /* as long as there is nothing */
 }
 
-.my-turn.some strong {
-  color: var(--pending);
+li app-icon {
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tone) 16%, transparent);
+  color: var(--tone);
+  --icon-size: 15px;
+}
+
+li strong {
+  color: var(--ink);
+  font: 600 1.375rem/1.2 var(--font-display);
+}
+
+li span {
+  grid-column: 1 / -1;
+}
+
+.some.my-turn,
+.some.review {
+  --tone: var(--pending);
+}
+
+.some.all {
+  --tone: var(--opened);
+}
+
+/* The one that matters most stands out. */
+.some.my-turn app-icon {
+  background: var(--tone);
+  color: var(--on-mark);
+}
+
+.some.my-turn strong {
+  color: var(--tone);
 }
 
 .unknown {

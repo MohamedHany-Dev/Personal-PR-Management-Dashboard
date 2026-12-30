@@ -17,11 +17,12 @@ erDiagram
 | Table                                 | What is in it                                                                                                          | Written by       |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------- |
 | `monitored_repositories`              | The repositories you chose. One you deselect stays, switched off, so your notes are there again if you select it later | You              |
-| `sync_state`                          | When each repository was last synced, and what went wrong                                                              | Sync             |
-| `pull_requests`                       | Pull requests, also closed and merged ones                                                                             | Sync             |
+| `sync_state`                          | When each repository was last synced, what went wrong, and how far its merged and closed ones were read                | Sync             |
+| `pull_requests`                       | All open pull requests, and those that ended since 12 weeks before the first sync                                      | Sync             |
 | `github_labels`                       | The labels each pull request has on GitHub                                                                             | Sync             |
 | `requested_reviewers`                 | People and teams who were asked to review                                                                              | Sync             |
 | `pull_request_reviews`                | The reviews                                                                                                            | Sync             |
+| `avatars`                             | The pictures of people, and where GitHub has them. They stay after a pull request closes, for the recent activity      | Sync             |
 | `pull_request_metadata`               | Priority, notes, blocked reason, follow-up                                                                             | You              |
 | `local_labels`, `pull_request_labels` | Your labels, and what they are on                                                                                      | You              |
 | `github_account`                      | Who is connected, and whether GitHub still accepts the token. One row                                                  | Connecting, sync |
@@ -57,6 +58,24 @@ A pull request that carries your notes or your own labels cannot be deleted: the
 A request to a team does not count as a request to you, because GitHub does not tell a read-only token who belongs to a team.
 
 **Stale**: no activity on GitHub for as many days as you chose.
+
+## What the dashboard counts
+
+It covers 12 weeks. A week is seven days of your own calendar, and the last one ends today.
+
+| Number                       | How it is counted                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| Total                        | Open, merged and closed together                                                       |
+| Open                         | What is open now, whenever it was opened                                               |
+| Merged, closed               | What ended in the 12 weeks. "Closed" is closed without merging                         |
+| Opened per week              | By the day it was opened, whatever became of it                                        |
+| Average cycle time           | From opening to merging, for what was merged in that week                              |
+| Average time to first review | From opening to the first review, for what got its first review in the last seven days |
+
+- Both averages are calendar time: nights and weekends count. So does the time as a draft, because GitHub's lists do not say when it ended.
+- A review counts when it comes from another person, not from the author or a bot. What is a draft now, or has no review yet, is left out. It does not count as zero.
+- A week in which nothing was merged has no column.
+- As long as PRFlow has not read the past of a repository, the dashboard says which one is missing.
 
 ## Changing the tables
 

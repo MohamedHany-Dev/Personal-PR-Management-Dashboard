@@ -193,7 +193,7 @@ fn remember_place(app: &AppHandle, place: Place) {
 fn builder<'a>(app: &'a AppHandle, label: &str) -> Result<WebviewWindowBuilder<'a, Wry, AppHandle>, Box<dyn Error>> {
     let windows = &app.config().app.windows;
     let config = windows.iter().find(|window| window.label == label);
-    let theme = settings(app).map_or(Theme::System, |settings| settings.theme);
+    let theme = settings(app).map_or(Theme::Dark, |settings| settings.theme);
     Ok(
         WebviewWindowBuilder::from_config(app, config.expect("both windows are in tauri.conf.json"))?
             .theme(window_theme(theme))

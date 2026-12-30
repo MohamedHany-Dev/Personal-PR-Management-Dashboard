@@ -5,7 +5,7 @@ import { Icon, IconName } from '../../shared/icon';
 import { REVIEW_STATUSES } from './names';
 
 const ICONS: Record<ReviewStatus, IconName> = {
-  pending: 'pending',
+  pending: 'review',
   commented: 'comment',
   changes_requested: 'changes',
   approved: 'approved',

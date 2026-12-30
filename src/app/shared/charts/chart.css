@@ -1,0 +1,209 @@
+:host {
+  position: relative; /* for the table */
+  display: grid;
+  flex: 1;
+  grid-template: minmax(132px, 1fr) auto auto / auto minmax(0, 1fr);
+  gap: 5px 8px;
+  padding-top: 6px;
+  container: chart / inline-size;
+}
+
+.opened {
+  --tone: var(--opened);
+}
+.merged {
+  --tone: var(--merged);
+}
+.closed {
+  --tone: var(--closed);
+}
+.time {
+  --tone: var(--time);
+}
+
+.scale,
+.names,
+.legend {
+  color: var(--ink-faint);
+  font-size: 0.6875rem;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+/* Half a line over the plot at both ends, so that every number stands beside its line. */
+.scale {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: space-between;
+  margin: -7px 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.plot {
+  position: relative;
+  border-radius: 2px;
+}
+
+.rules {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.rules i {
+  height: 1px;
+  background: var(--line);
+}
+
+.rules i:last-child {
+  background: var(--line-strong);
+}
+
+.cursor {
+  position: absolute;
+  inset: 0 auto;
+  width: 1px;
+  background: var(--ink-faint);
+}
+
+svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+path {
+  fill: none;
+  stroke: var(--tone);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  transform: translate(-50%, 50%);
+}
+
+.dot.active {
+  width: 10px;
+  height: 10px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.column {
+  position: absolute;
+  bottom: 0;
+  max-width: 24px;
+  border-radius: 4px 4px 0 0;
+  background: var(--tone);
+  transform: translateX(-50%);
+}
+
+.faded {
+  opacity: 0.4;
+}
+
+.names {
+  display: flex;
+  grid-column: 2;
+}
+
+.names span {
+  display: flex;
+  flex: 1 1 0;
+  justify-content: center;
+  width: 0;
+}
+
+.legend {
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend i,
+.tip i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.tip {
+  position: absolute;
+  top: 2px;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 14px;
+  margin-left: 12px;
+  padding: 7px 10px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.tip.late {
+  margin-left: -12px;
+  transform: translateX(-100%);
+}
+
+.tip b,
+.tip small {
+  grid-column: 1 / -1;
+  font-size: inherit;
+}
+
+.tip b,
+.tip strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tip strong {
+  text-align: right;
+}
+
+.tip span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@container chart (max-width: 520px) {
+  .names .second {
+    visibility: hidden;
+  }
+}
+
+@container chart (max-width: 380px) {
+  .names .fourth {
+    visibility: hidden;
+  }
+}

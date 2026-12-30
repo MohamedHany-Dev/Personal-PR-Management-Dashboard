@@ -31,7 +31,7 @@
         <ul>
           @for (reviewer of pr().reviewers; track reviewer.login) {
             <li class="person">
-              <app-avatar [login]="reviewer.login" />
+              <app-avatar [login]="reviewer.login" [kind]="reviewer.kind" />
               <span>
                 {{ describeReviewer(reviewer) }}
                 @if (reviewer.reviewedAt; as at) {
@@ -73,7 +73,7 @@
     </dl>
   </section>
 
-  <section class="paper" aria-labelledby="only-here">
+  <section class="own" aria-labelledby="only-here">
     <h3 id="only-here"><app-icon name="lock" />Only on this PC</h3>
 
     <app-priority-picker [priority]="pr().local.priority" (priorityChange)="store.setPriority(pr().id, $event)" />

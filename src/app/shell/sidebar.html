@@ -59,7 +59,7 @@
       @for (view of byStatus; track view.id) {
         <li>
           <a [routerLink]="['/prs', view.id]" routerLinkActive="active" ariaCurrentWhenActive="page">
-            <app-icon [name]="view.icon" /><span class="name">{{ view.title }}</span
+            <app-icon [name]="view.icon" [class]="view.id" /><span class="name">{{ view.title }}</span
             >&ngsp;
             @if (countIn(view.id); as count) {
               <span class="count">{{ count }}</span>

@@ -22,6 +22,21 @@ header p {
   color: var(--ink-soft);
 }
 
+/* On the page about one person, the picture stands before both lines. */
+header:has(app-avatar) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+}
+
+header app-avatar {
+  grid-row: span 2;
+  width: 40px;
+  height: 40px;
+  font-size: 0.875rem;
+}
+
 app-filter-bar {
   padding: 0 20px 12px;
   border-bottom: 1px solid var(--line);

@@ -103,21 +103,21 @@ code {
   font: 0.75rem/1.5 var(--font-mono);
 }
 
-.paper {
+.own {
   display: grid;
   align-content: start;
   gap: 18px;
   flex: 1;
   padding: 14px 18px 22px;
-  border-top: 1px solid var(--paper-line);
-  background: var(--paper);
+  border-top: 1px solid var(--own-line);
+  background: var(--own);
 }
 
 h3 {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--paper-ink);
+  color: var(--own-ink);
   font: 600 0.8125rem/1.4 var(--font);
   --icon-size: 14px;
 }
@@ -128,11 +128,11 @@ h3 {
   align-items: center;
   gap: 8px;
   padding-bottom: 5px;
-  color: var(--paper-ink);
+  color: var(--own-ink);
   font-weight: 600;
 }
 
-.paper .input {
-  border-color: var(--paper-line-strong);
-  background: var(--paper-raised);
+.own .input {
+  border-color: var(--own-line-strong);
+  background: var(--own-raised);
 }

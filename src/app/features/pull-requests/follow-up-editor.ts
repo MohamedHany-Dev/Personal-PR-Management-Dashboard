@@ -36,7 +36,7 @@ import { formatRelative, morningIn, nextMonday, toLocalInput } from '../../core/
     label {
       display: block;
       padding-bottom: 5px;
-      color: var(--paper-ink);
+      color: var(--own-ink);
       font-weight: 600;
     }
     .row {
@@ -50,20 +50,20 @@ import { formatRelative, morningIn, nextMonday, toLocalInput } from '../../core/
     .input {
       flex: 1;
       min-width: 190px;
-      border-color: var(--paper-line-strong);
-      background: var(--paper-raised);
+      border-color: var(--own-line-strong);
+      background: var(--own-raised);
     }
     .button {
-      border-color: var(--paper-line-strong);
+      border-color: var(--own-line-strong);
       background: none;
       font-weight: 400;
     }
     .button:hover {
-      background: var(--paper-raised);
+      background: var(--own-raised);
     }
     p {
       margin-top: 6px;
-      color: var(--paper-ink);
+      color: var(--own-ink);
     }
     .due {
       font-weight: 600;

@@ -6,6 +6,9 @@ use super::{Timestamp, enum_column};
 use crate::domain::activity::{Activity, ActivityKind};
 use crate::domain::error::Result;
 
+/// How many events the dashboard asks for.
+pub const SHOWN: u32 = 20;
+
 /// The latest `limit` events in monitored repositories, newest first.
 pub fn recent(c: &Connection, limit: u32) -> Result<Vec<Activity>> {
     // Someone who comments five times makes one entry. The author's own reviews

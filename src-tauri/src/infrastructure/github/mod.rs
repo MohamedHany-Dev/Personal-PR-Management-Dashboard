@@ -3,4 +3,4 @@
 mod client;
 mod dto;
 
-pub use client::{GITHUB_API, GitHubClient, GitHubUser, OpenPullRequests, RateLimit};
+pub use client::{Avatar, GITHUB_API, GitHubClient, GitHubUser, Listing, RateLimit, ReviewList};

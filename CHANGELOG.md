@@ -1,5 +1,15 @@
 # Changes
 
+## Not released yet
+
+- A new look, dark from the start: deeper colours, and an icon with every number and heading. The widget has it too. After the update it is dark even if you had left it at "Same as Windows". You can change that in the settings, under **Appearance**.
+- The dashboard shows what became of the pull requests of the last 12 weeks: how many there were in total, how many were merged and closed, how many of each per week, and how long it took from opening to merging.
+- A weekly digest sums up the last seven days. **Copy** gives you the text for a chat or a mail.
+- People have their picture from GitHub: on the dashboard, in the sidebar, in the lists, and on their own page. Whoever never uploaded one keeps their initials.
+- The pictures are kept on your PC, so they are there without a connection too. PRFlow asks GitHub once a day whether they changed.
+
+The first start after the update changes the database, and saves a copy first: `prflow.v3.bak.db`. Earlier versions cannot open it any more after that.
+
 ## 0.3.0
 
 - While PRFlow is minimized, a small widget stays on top of your other windows. It shows how many pull requests wait for you, how many are open, and how many still need a review. A click on a number opens that list.

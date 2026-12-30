@@ -81,7 +81,7 @@
           <ul>
             @for (reviewer of pr.reviewers.slice(0, 3); track reviewer.login) {
               <li [title]="describeReviewer(reviewer)">
-                <app-avatar [login]="reviewer.login" />
+                <app-avatar [login]="reviewer.login" [kind]="reviewer.kind" />
                 <app-icon [name]="reviewerIcon(reviewer)" [class]="reviewer.state" />
                 <span class="visually-hidden">{{ describeReviewer(reviewer) }}</span>
               </li>

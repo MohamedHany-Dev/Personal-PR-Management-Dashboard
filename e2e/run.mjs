@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openDesktop } from './desktop.mjs';
-import { hoursAgo, label, pullRequest, repository, startGitHub } from './mock-github.mjs';
+import { hoursAgo, label, pastPullRequest, pullRequest, repository, startGitHub } from './mock-github.mjs';
 import { pause, startPRFlow, until } from './window.mjs';
 
 const EXE = resolve(import.meta.dirname, '../src-tauri/target/debug/prflow.exe');
@@ -62,10 +62,24 @@ github.pullRequests = [
   }),
   pullRequest(301, infra, 5, 'Renew certificates early', { author: 'priya', draft: true }),
   pullRequest(302, infra, 6, 'Leads somewhere else', { author: 'tomasz', html_url: 'https://example.com/pull/6' }),
+  // What is over, on three pages. The last page is from before the time that PRFlow looks at.
+  pastPullRequest(95, api, 6, 'Log every request', {
+    author: 'mona',
+    opened: 5,
+    merged: 3,
+    reviews: [
+      ['mona', 'COMMENTED', 119], // her own, which is no review
+      ['priya', 'APPROVED', 96],
+    ],
+  }),
+  pastPullRequest(94, api, 5, 'Name the queues', { author: 'tomasz', opened: 12, merged: 9 }),
+  pastPullRequest(93, api, 4, 'Split the worker', { author: 'tomasz', opened: 104, merged: 100 }),
+  pastPullRequest(92, api, 3, 'Try another cache', { author: 'priya', opened: 130, closed: 120 }),
+  pastPullRequest(91, api, 2, 'Use one logger', { author: 'priya', opened: 210, merged: 200 }),
+  pastPullRequest(200, web, 2, 'Round the buttons', { author: 'tomasz', opened: 11, closed: 10 }),
 ];
 
 let prflow;
-let wasDark;
 let done = 0;
 const step = async (name, act) => {
   const began = Date.now();
@@ -76,7 +90,27 @@ const step = async (name, act) => {
 };
 const storedCredentials = () => execFileSync('cmdkey', ['/list'], { encoding: 'utf8' });
 const valueOf = (selector) => prflow.ask(`document.querySelector(${JSON.stringify(selector)})?.value`);
-const isDark = () => prflow.ask(`matchMedia('(prefers-color-scheme: dark)').matches`);
+/** Everyone in a part of the window, by default the left: the width of each picture, or the initials. */
+const seePeople = (expected, part = 'nav') =>
+  until(`the pictures ${expected}`, async () => {
+    const seen = await prflow.ask(
+      `[...document.querySelectorAll('${part} app-avatar')]
+        .map((circle) => circle.querySelector('img')?.naturalWidth ?? circle.textContent.trim()).join(' ')`,
+    );
+    return seen === expected || seen;
+  });
+const isDark = (page = prflow) => page.ask(`matchMedia('(prefers-color-scheme: dark)').matches`);
+/** The numbers at the top of the dashboard, such as "Open 6 1 draft". */
+const seeCards = async (...cards) => {
+  for (const card of cards) await prflow.see(card);
+};
+/** The last week of a chart, from the table for those who cannot see it. */
+const lastWeek = (chart) =>
+  prflow.ask(
+    `[...document.querySelectorAll('${chart} tbody tr:last-child td')].map((cell) => cell.textContent.trim())`,
+  );
+const syncIsOver = () =>
+  until('the end of the sync', () => prflow.ask(`!document.querySelector('app-sync-panel progress')`));
 const localPart = async () => ({
   notes: await valueOf('#notes'),
   reason: await valueOf('input[aria-label="Reason"]'),
@@ -98,6 +132,7 @@ try {
   await step('starts empty and asks for an account', async () => {
     prflow = await start();
     await prflow.see('Connect PRFlow to GitHub');
+    assert.ok(await isDark(), 'dark, as long as nobody chose anything else');
     console.log(`      first start: ready after ${prflow.readyAfter} ms`);
   });
 
@@ -127,6 +162,38 @@ try {
     await prflow.see('Updated just now');
   });
 
+  await step('shows what was merged and closed in the last 12 weeks, in numbers and in charts', async () => {
+    await seeCards('Total 9', 'Open 6', 'Merged 2', 'Closed 1', 'Waiting for review 3', 'Blocked 0');
+    assert.deepEqual(await lastWeek('app-velocity-chart'), ['7', '1', '0'], 'opened, merged, closed');
+    assert.deepEqual(await lastWeek('app-cycle-time-chart'), ['2d, 1 merged']);
+    const pages = github.requests
+      .filter(({ path, query }) => path === '/repos/acme/api/pulls' && query.get('state') === 'closed')
+      .map(({ query }) => query.get('page') ?? '1');
+    assert.deepEqual(pages, ['1', '2'], 'it stops where the 12 weeks end');
+    const reviewsOf = (number) =>
+      github.requests.some(({ path }) => path === `/repos/acme/api/pulls/${number}/reviews`);
+    assert.ok(reviewsOf(6) && reviewsOf(5) && !reviewsOf(4), 'reviews of the last two weeks only');
+  });
+
+  await step('copies the week as text', async () => {
+    // Not into the clipboard of whoever uses this PC.
+    await prflow.ask(`navigator.clipboard.writeText = async (text) => void (window.copied = text); 1`);
+    const { state } = await prflow.ask(
+      `navigator.permissions.query({ name: 'clipboard-write' }).then(({ state }) => ({ state }))`,
+    );
+    assert.equal(state, 'granted', 'without a question');
+    await prflow.click('Copy', 'main');
+    await prflow.see('Copied');
+    const [title, ...lines] = (await prflow.ask('window.copied')).split('\n');
+    assert.match(title, /^Pull requests, .+ – .+$/);
+    assert.deepEqual(lines, [
+      '• Merged: 1 (as many as the week before)',
+      '• Open: 6, 1 of them a draft',
+      '• Average cycle time: 2d',
+      '• Average time to first review: 1d 14h', // 24, 45 and 46 hours
+    ]);
+  });
+
   await step('shows all that one person opened, from every repository, on one page', async () => {
     await prflow.click('priya', 'nav');
     await prflow.see('3 open pull requests in 3 repositories');
@@ -135,6 +202,26 @@ try {
       assert.ok(page.includes(words), words);
     for (const words of ['Renew certificates early', 'globex/infra']) assert.ok(page.includes(words), words);
     assert.ok(!page.includes('tomasz') && !page.includes('Drop the old endpoint'), 'only that person');
+  });
+
+  await step('shows the pictures people have on GitHub, and initials for everyone else', async () => {
+    await seePeople('128 TO 128');
+    assert.equal(await prflow.ask(`document.querySelector('main header img').naturalWidth`), 128);
+    assert.deepEqual(
+      github.pictureRequests.sort((a, b) => a.login.localeCompare(b.login)),
+      ['mona', 'priya', 'tomasz'].map((login) => ({ login, size: '80', hasToken: false })),
+    );
+    await prflow.click('All open', 'nav');
+    await prflow.see('Drop the old endpoint');
+    assert.ok(
+      await prflow.ask(`[...document.querySelectorAll('tbody tr')].every((row) =>
+        new Set([...row.querySelectorAll('app-avatar')].map((circle) => circle.getBoundingClientRect().y)).size === 1)`),
+      'they are level, with a picture or without',
+    );
+    await prflow.click('Dashboard', 'nav');
+    await seePeople('128 128 TO TO', 'app-review-queue');
+    await prflow.see('mona approved Show totals in the cart');
+    await seePeople('128', 'app-recent-activity li:first-child');
   });
 
   await step('shows the labels from GitHub, and finds pull requests by them', async () => {
@@ -174,25 +261,29 @@ try {
     Object.assign(rates, { state: 'closed', merged_at: hoursAgo(0), closed_at: hoursAgo(0), updated_at: hoursAgo(0) });
     await prflow.click('Sync now');
     await prflow.see('Retry failed payments twice');
-    await until('the end of the sync', () => prflow.ask(`!document.querySelector('app-sync-panel progress')`));
+    await syncIsOver();
     assert.equal(await prflow.ask(`document.querySelector('dd.labels').innerText.trim()`), 'ready');
     assert.deepEqual(await localPart(), MINE);
     await prflow.click('Dashboard', 'nav');
     await prflow.see('Merged Cache exchange rates');
-    await prflow.see('Open 5');
+    await seeCards('Total 9', 'Open 5', 'Merged 3', 'Closed 1', 'Blocked 1', '1 more than the week before');
+    assert.deepEqual(await lastWeek('app-velocity-chart'), ['7', '2', '0']);
+    assert.deepEqual(await lastWeek('app-cycle-time-chart'), ['2d, 2 merged']);
   });
 
   await step('asks GitHub for no more than what changed', async () => {
     github.requests.length = 0;
+    github.pictureRequests.length = 0;
     await prflow.click('Sync now');
-    await until('the end of the sync', () => prflow.ask(`!document.querySelector('app-sync-panel progress')`));
+    await syncIsOver();
     await prflow.see('Updated just now');
-    // Lists that fit on one page are answered with "not modified". Longer ones have to be read again.
-    const paths = github.requests.map(({ path }) => path);
-    assert.ok(!paths.some((path) => path.endsWith('/reviews')), `reviews read again: ${paths.join(', ')}`);
-    assert.equal(
-      github.requests.filter(({ path, status }) => path === '/repos/acme/web/pulls' && status === 304).length,
-      1,
+    assert.deepEqual(github.pictureRequests, []);
+    // Two lists of every repository, and GitHub answers that nothing in them has changed.
+    assert.deepEqual(
+      github.requests.map(({ path, query, status }) => `${path} ${query.get('state')} ${status}`).sort(),
+      ['acme/api', 'acme/web', 'globex/infra'].flatMap((name) =>
+        ['closed', 'open'].map((state) => `/repos/${name}/pulls ${state} 304`),
+      ),
     );
   });
 
@@ -211,11 +302,14 @@ try {
     await prflow.click('Dismiss');
   });
 
-  await step('wears the colours that were chosen, not those of Windows', async () => {
-    wasDark = await isDark();
+  await step('wears the colours that were chosen', async () => {
     await prflow.click('Settings');
-    await prflow.click(wasDark ? 'Light' : 'Dark', 'main');
-    await until('the other colours', async () => (await isDark()) !== wasDark);
+    assert.equal(
+      await prflow.ask(`document.querySelector('main input[type=radio]:checked').labels[0].innerText`),
+      'Dark',
+    );
+    await prflow.click('Light', 'main');
+    await until('light colours', async () => !(await isDark()));
   });
 
   await step('closes at once, even in the middle of a sync', async () => {
@@ -247,8 +341,9 @@ try {
   await step('has everything again after a restart, still without a connection', async () => {
     prflow = await start();
     console.log(`      next start: ready after ${prflow.readyAfter} ms`);
-    assert.notEqual(await isDark(), wasDark, 'still the chosen colours');
-    await prflow.see('Open 5');
+    assert.ok(!(await isDark()), 'still the chosen colours');
+    await seeCards('Total 9', 'Open 5', 'Merged 3', 'Closed 1');
+    await seePeople('128 128 TO');
     await prflow.click('All open', 'nav');
     await prflow.click('Retry failed payments twice', 'main');
     await prflow.see('Only on this PC');
@@ -262,7 +357,11 @@ try {
     await prflow.click('Sync now');
     await prflow.see('GitHub no longer accepts your token.');
     await pause(3000);
-    assert.equal(github.requests.length, 1);
+    assert.deepEqual(
+      github.requests.map(({ path, query, status }) => `${path} ${query.get('state')} ${status}`).sort(),
+      ['/repos/acme/api/pulls closed 401', '/repos/acme/api/pulls open 401'],
+      'no further than the two lists of the first repository',
+    );
   });
 
   await step('goes on with a new token', async () => {
@@ -281,8 +380,13 @@ try {
     for (const page of ['Dashboard', 'All open', 'Settings']) {
       await prflow.click(page, 'app-sidebar');
       assert.ok(await prflow.ask('document.documentElement.scrollHeight <= innerHeight'), page);
+      const wider = `[...document.querySelectorAll('main, main *')].filter((part) => part.scrollWidth > part.clientWidth + 1
+        && ['auto', 'scroll'].includes(getComputedStyle(part).overflowX)).map((part) => part.localName).join(' ')`;
+      assert.equal(await prflow.ask(wider), '', `nothing to scroll sideways: ${page}`);
     }
     await prflow.resize();
+    await prflow.click('Dark', 'main');
+    await until('dark colours', () => isDark());
   });
 
   const MAIN = 'PRFlow';
@@ -316,6 +420,7 @@ try {
   await step('shows the numbers in a widget while it is minimized, on top but out of the way', async () => {
     const widget = await minimize();
     await widget.see('2 for you 5 open 2 to review');
+    assert.ok(await isDark(widget), 'in the same colours');
     const { x, y, width, height, isOnTop, isInFront } = await look(WIDGET);
     assert.ok(isOnTop, 'above the program that is being used');
     assert.ok(!isInFront, 'which keeps the keyboard');
@@ -461,17 +566,21 @@ try {
     await prflow.notSee('left out');
   });
 
-  await step('takes over the data of version 0.1, and brings in the labels it did not have', async () => {
-    const list = (headers) =>
-      fetch(`${github.url}repos/acme/web/pulls`, { headers: { authorization: `Bearer ${github.token}`, ...headers } });
-    const etag = (await list()).headers.get('etag');
-    assert.equal((await list({ 'if-none-match': etag })).status, 304, 'GitHub has nothing new to say');
+  await step(
+    'takes over the data of version 0.1, and brings in the labels, pictures and history it did not have',
+    async () => {
+      const list = (headers) =>
+        fetch(`${github.url}repos/acme/web/pulls`, {
+          headers: { authorization: `Bearer ${github.token}`, ...headers },
+        });
+      const etag = (await list()).headers.get('etag');
+      assert.equal((await list({ 'if-none-match': etag })).status, 304, 'GitHub has nothing new to say');
 
-    const folder = mkdtempSync(join(data, 'from-0.1-'));
-    const database = new DatabaseSync(join(folder, 'prflow.db'));
-    database.exec(readFileSync(resolve(import.meta.dirname, '../src-tauri/migrations/0001_initial.sql'), 'utf8'));
-    const at = `'${hoursAgo(5)}'`;
-    database.exec(`
+      const folder = mkdtempSync(join(data, 'from-0.1-'));
+      const database = new DatabaseSync(join(folder, 'prflow.db'));
+      database.exec(readFileSync(resolve(import.meta.dirname, '../src-tauri/migrations/0001_initial.sql'), 'utf8'));
+      const at = `'${hoursAgo(5)}'`;
+      database.exec(`
       PRAGMA user_version = 1;
       INSERT INTO github_account (id, github_id, login, name, connected_at) VALUES (1, 1, 'mona', 'Mona Lisa', ${at});
       INSERT INTO monitored_repositories (id, owner, name, is_private, is_enabled, added_at)
@@ -482,22 +591,27 @@ try {
         VALUES (201, 13, 3, 'Show totals in the cart', 'priya', 'https://github.com/acme/web/pull/3', 'open', 0,
                 ${at}, ${at}, 'change-3', 'main', ${at});
       INSERT INTO pull_request_metadata (pull_request_id, notes, updated_at) VALUES (201, 'From before', ${at});`);
-    database.close();
+      database.close();
 
-    assert.deepEqual(prflow.problems, []);
-    await prflow.close();
-    prflow = await start(folder);
-    await prflow.click('All open', 'nav');
-    await prflow.see('acme/web #3 Bug');
-    await prflow.click('Show totals in the cart', 'main');
-    assert.equal(await valueOf('#notes'), 'From before');
-    assert.ok(existsSync(join(folder, 'prflow.v1.bak.db')), 'a copy from before the update');
+      assert.deepEqual(prflow.problems, []);
+      await prflow.close();
+      prflow = await start(folder);
+      await prflow.click('All open', 'nav');
+      await prflow.see('acme/web #3 Bug');
+      await seePeople('128');
+      await prflow.click('Show totals in the cart', 'main');
+      assert.equal(await valueOf('#notes'), 'From before');
+      await prflow.click('Dashboard', 'nav');
+      await seeCards('Total 2', 'Open 1', 'Merged 0', 'Closed 1');
+      assert.ok(await isDark());
+      assert.ok(existsSync(join(folder, 'prflow.v1.bak.db')), 'a copy from before the update');
 
-    assert.deepEqual(prflow.problems, []);
-    await prflow.close();
-    prflow = await start();
-    await prflow.click('Settings');
-  });
+      assert.deepEqual(prflow.problems, []);
+      await prflow.close();
+      prflow = await start();
+      await prflow.click('Settings');
+    },
+  );
 
   await step('forgets the token when disconnecting, but not the pull requests', async () => {
     await prflow.click('Disconnect', 'main');

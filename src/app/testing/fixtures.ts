@@ -1,4 +1,4 @@
-import { GitHubLabel, LocalData, MonitoredRepository, PullRequest, Reviewer } from '../core/models';
+import { GitHubLabel, LocalData, MonitoredRepository, PastPullRequest, PullRequest, Reviewer } from '../core/models';
 
 /** The moment every test runs at. */
 export const NOW = Date.parse('2026-12-29T12:00:00Z');
@@ -45,6 +45,11 @@ export function reviewer(login: string, state: Reviewer['state'] = 'requested'):
   return { login, kind: 'user', isBot: false, state, reviewedAt: state === 'requested' ? null : hoursAgo(2) };
 }
 
+/** Merged yesterday, two days after it was opened, without a review. */
+export function past(overrides: Partial<PastPullRequest> = {}): PastPullRequest {
+  return { state: 'merged', createdAt: hoursAgo(72), closedAt: hoursAgo(24), firstReviewAt: null, ...overrides };
+}
+
 /** Labels on GitHub, all red. */
 export function githubLabels(...names: string[]): GitHubLabel[] {
   return names.map((name) => ({ name, color: 'd73a4a' }));
@@ -60,6 +65,7 @@ export function monitored(...names: string[]): MonitoredRepository[] {
       name,
       isPrivate: true,
       openPullRequests: 0,
+      hasHistory: true,
       lastSuccessAt: hoursAgo(1),
       error: null,
     };

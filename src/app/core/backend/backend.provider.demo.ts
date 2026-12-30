@@ -4,8 +4,10 @@ import {
   AccessibleRepository,
   Activity,
   ActivityKind,
+  AvatarImage,
   DISCONNECTED,
   LocalData,
+  PastPullRequest,
   PullRequest,
   ReviewStatus,
   Reviewer,
@@ -39,6 +41,28 @@ const reviewers = (...list: [string, ReviewerState][]): Reviewer[] =>
     isBot: false,
     reviewedAt: state === 'requested' ? null : ago(5 + index * 9),
   }));
+
+/** A drawing of someone, as an address that contains the picture. */
+const portrait = (wall: string, shirt: string, skin: string, hair: string, hasLongHair: boolean) =>
+  'data:image/svg+xml,' +
+  encodeURIComponent(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+      <rect width="40" height="40" fill="${wall}" />
+      ${hasLongHair ? `<path d="M9 33V18a11 11 0 0 1 22 0v15z" fill="${hair}" />` : ''}
+      <rect x="16" y="22" width="8" height="12" fill="${skin}" />
+      <path d="M4 40a16 11 0 0 1 32 0z" fill="${shirt}" />
+      <circle cx="20" cy="18" r="8.5" fill="${skin}" />
+      <path d="M10.5 19a9.5 10.5 0 0 1 19 0c-4-1-7-3-8.5-6-2 3-6 5-10.5 6z" fill="${hair}" />
+    </svg>`);
+
+/** Everyone else has no picture on GitHub. */
+const PICTURES: AvatarImage[] = [
+  { login: 'priya-nair', image: portrait('#f3c969', '#8a4f9e', '#b9774a', '#2a1c1a', true) },
+  { login: 'mona', image: portrait('#9ec9e8', '#d95f59', '#f0c9a4', '#7b4424', true) },
+  { login: 'tomasz', image: portrait('#b7d8b0', '#33557a', '#f3cfb3', '#b98a45', false) },
+  { login: 'ingrid', image: portrait('#e6b4c0', '#3f7d6b', '#f6d9c2', '#e0b458', true) },
+  { login: 'ada', image: portrait('#c9c3ea', '#e08a3c', '#7a4a2f', '#17120f', false) },
+];
 
 /** What the made-up repositories use on GitHub, with its colours. */
 const LABELS = {
@@ -280,6 +304,41 @@ const PULL_REQUESTS = SKETCHES.map((sketch, index): PullRequest => {
   };
 });
 
+/** Week by week, the oldest first: how many were merged, how many closed, and in how many days. */
+const LAST_WEEKS = [
+  [3, 0, 4.5],
+  [5, 1, 3.8],
+  [4, 0, 5.2],
+  [6, 0, 4.1],
+  [8, 2, 3.4],
+  [5, 0, 2.9],
+  [7, 1, 3.6],
+  [2, 0, 6.4],
+  [6, 1, 4.4],
+  [9, 0, 2.6],
+  [7, 1, 3.1],
+  [5, 0, 2.3],
+];
+
+const PAST: PastPullRequest[] = [
+  ...LAST_WEEKS.flatMap(([merged, closed, days], week) =>
+    Array.from({ length: merged + closed }, (_, index): PastPullRequest => {
+      const ended = 168 * (LAST_WEEKS.length - 1 - week) + 20 + (index * 130) / (merged + closed);
+      const length = days * 24 * (0.6 + ((index * 5) % 9) / 10);
+      const firstReviewAt = ago(ended + length - Math.min(length / 2, 4 + index * 6));
+      return {
+        state: index < merged ? 'merged' : 'closed',
+        createdAt: ago(ended + length),
+        closedAt: ago(ended),
+        firstReviewAt,
+      };
+    }),
+  ),
+  ...PULL_REQUESTS.map(({ createdAt }): PastPullRequest => {
+    return { state: 'open', createdAt, closedAt: null, firstReviewAt: null };
+  }),
+];
+
 /** With a title it is about another pull request of the same repository, one that is closed by now. */
 const event = (kind: ActivityKind, actor: string | null, hours: number, id: number, title?: string): Activity => {
   const pr = PULL_REQUESTS[id - 1];
@@ -302,6 +361,7 @@ class DemoBackend extends FakeBackend {
   constructor() {
     super();
     this.accessible = REPOSITORIES;
+    this.avatarImages = PICTURES;
     this.labelList = [
       { id: 1, name: 'Backend', color: 'blue' },
       { id: 2, name: 'Frontend', color: 'purple' },
@@ -323,6 +383,7 @@ class DemoBackend extends FakeBackend {
     this.monitored = REPOSITORIES.map((repository) => ({
       ...repository,
       openPullRequests: PULL_REQUESTS.filter((pr) => pr.repositoryId === repository.id).length,
+      hasHistory: true,
       lastSuccessAt: ago(0.05),
       error: null,
     }));
@@ -332,6 +393,7 @@ class DemoBackend extends FakeBackend {
       nextSyncAt: ago(-0.12),
       rateLimit: { limit: 5000, remaining: 4870, resetAt: ago(-0.6) },
     };
+    this.past = PAST;
     this.activity = [
       event('opened', 'lena-b', 9, 7),
       event('approved', 'ingrid', 6, 3),

@@ -1,12 +1,13 @@
+use chrono::Utc;
 use tauri::State;
 
 use super::{AppState, open_in_browser};
 use crate::domain::activity::Activity;
 use crate::domain::error::Result;
+use crate::domain::history::{self, PastPullRequest};
+use crate::infrastructure::persistence::avatars::{self, AvatarItem};
 use crate::infrastructure::persistence::pull_requests::{self, PullRequestItem};
-use crate::infrastructure::persistence::{account, activity};
-
-const RECENT_ACTIVITY: u32 = 20;
+use crate::infrastructure::persistence::{account, activity, history as stored_history};
 
 #[tauri::command]
 pub async fn list_pull_requests(state: State<'_, AppState>) -> Result<Vec<PullRequestItem>> {
@@ -16,9 +17,22 @@ pub async fn list_pull_requests(state: State<'_, AppState>) -> Result<Vec<PullRe
     })
 }
 
+/// The pictures of the people on them, as far as they have one.
+#[tauri::command]
+pub async fn list_avatars(state: State<'_, AppState>) -> Result<Vec<AvatarItem>> {
+    state.ctx()?.db.with(|c| avatars::list(c))
+}
+
 #[tauri::command]
 pub async fn list_recent_activity(state: State<'_, AppState>) -> Result<Vec<Activity>> {
-    state.ctx()?.db.with(|c| activity::recent(c, RECENT_ACTIVITY))
+    state.ctx()?.db.with(|c| activity::recent(c, activity::SHOWN))
+}
+
+/// What became of the pull requests of the last weeks, for the numbers and charts of the dashboard.
+#[tauri::command]
+pub async fn list_history(state: State<'_, AppState>) -> Result<Vec<PastPullRequest>> {
+    let ctx = state.ctx()?;
+    ctx.db.with(|c| stored_history::list(c, Utc::now() - history::PERIOD))
 }
 
 /// Takes an id, not an address: the window cannot make PRFlow open anything else.

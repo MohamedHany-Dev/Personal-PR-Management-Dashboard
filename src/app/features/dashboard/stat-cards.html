@@ -1,0 +1,34 @@
+<section aria-label="Overview">
+  <ul class="totals">
+    @for (card of totals(); track card.id) {
+      <li [class]="card.id">
+        <ng-container [ngTemplateOutlet]="face" [ngTemplateOutletContext]="{ $implicit: card }" />
+      </li>
+    }
+  </ul>
+  <ul class="attention">
+    @for (card of attention(); track card.id) {
+      <li [class]="card.id" [class.some]="card.amount">
+        <ng-container [ngTemplateOutlet]="face" [ngTemplateOutletContext]="{ $implicit: card }" />
+      </li>
+    }
+  </ul>
+</section>
+
+<ng-template #face let-card>
+  @if (card.view) {
+    <a [routerLink]="['/prs', card.view]">
+      <ng-container [ngTemplateOutlet]="content" [ngTemplateOutletContext]="{ $implicit: card }" />
+    </a>
+  } @else {
+    <div>
+      <ng-container [ngTemplateOutlet]="content" [ngTemplateOutletContext]="{ $implicit: card }" />
+    </div>
+  }
+</ng-template>
+
+<ng-template #content let-card>
+  <span class="name">{{ card.name }}</span>&ngsp; <strong>{{ card.amount ?? '–' }}</strong>&ngsp;
+  <span class="detail">{{ card.detail }}</span>
+  <app-icon [name]="card.icon" />
+</ng-template>

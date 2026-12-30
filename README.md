@@ -2,10 +2,11 @@
 
 PRFlow is a Windows app that brings the open pull requests of all your GitHub repositories together. You add your own priorities, labels, notes and follow-ups. They stay on your PC: PRFlow only ever reads from GitHub.
 
-![The dashboard with what waits for you, the review queue, follow-ups and recent activity](docs/images/dashboard.png)
+![The dashboard: numbers with icons, charts of the last 12 weeks, the review queue and the weekly digest](docs/images/dashboard.png)
 
-- **One page per person.** Click a name to see everything that person has open, from every repository.
+- **One page per person.** Click someone's name or picture to see everything they have open, from every repository.
 - **One list for everything**, sorted out by who it waits for: you, a reviewer or its author. It shows the labels from GitHub. You can search it and combine filters.
+- **The last 12 weeks at a glance**: what was opened, merged and closed per week, how long it took, and a weekly digest to copy. [How the numbers are counted](docs/data-model.md#what-the-dashboard-counts)
 - **Your own layer on top**: priority, labels of your own, notes, why something is blocked, and when to come back to it. A sync never changes any of it.
 - **Works offline.** What was synced stays readable, and your own part stays editable.
 - **Stays in sight.** Minimize PRFlow, and a small widget keeps your numbers on top of your other windows.

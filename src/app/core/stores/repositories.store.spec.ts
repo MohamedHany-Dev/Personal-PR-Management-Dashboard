@@ -2,9 +2,10 @@ import { TestBed } from '@angular/core/testing';
 
 import { Backend } from '../backend/backend';
 import { FakeBackend } from '../backend/fake-backend';
-import { pullRequest } from '../../testing/fixtures';
+import { past, pullRequest } from '../../testing/fixtures';
 import { AccessibleRepository } from '../models';
 import { ActivityStore } from './activity.store';
+import { HistoryStore } from './history.store';
 import { NoticeStore } from './notice.store';
 import { PullRequestStore } from './pull-requests.store';
 import { RepositoryStore } from './repositories.store';
@@ -66,16 +67,20 @@ describe('RepositoryStore', () => {
         repository: 'acme/api',
       },
     ];
+    backend.past = [past()];
     const pullRequests = TestBed.inject(PullRequestStore);
     const activity = TestBed.inject(ActivityStore);
-    await Promise.all([store.setMonitored(store.accessible(), true), pullRequests.load(), activity.load()]);
+    const history = TestBed.inject(HistoryStore);
+    await store.setMonitored(store.accessible(), true);
     expect(pullRequests.items().map((pr) => pr.id)).toEqual([1, 2]);
+    expect(history.items()).toHaveLength(1);
 
     await store.setMonitored([backend.accessible[0]], false);
     expect(pullRequests.items().map((pr) => pr.id)).toEqual([2]);
 
     await store.setMonitored([backend.accessible[1], backend.accessible[2]], false);
     expect(activity.items()).toEqual([]);
+    expect(history.items()).toEqual([]);
   });
 
   it('reports a failure and keeps the previous selection', async () => {

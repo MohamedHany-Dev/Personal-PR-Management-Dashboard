@@ -19,6 +19,13 @@ export interface Reviewer {
   reviewedAt: string | null;
 }
 
+/** What someone looks like on GitHub. */
+export interface AvatarImage {
+  login: string;
+  /** The picture itself, as a data URL. */
+  image: string;
+}
+
 /** Whose turn it is. All false for drafts. */
 export interface Attention {
   waitingForReview: boolean;
@@ -89,6 +96,19 @@ export interface Activity {
   repository: string;
 }
 
+/** One that is open, or was at some time during the last twelve weeks. */
+export interface PastPullRequest {
+  state: 'open' | 'merged' | 'closed';
+  createdAt: string;
+  /** When it was merged, or closed without that. */
+  closedAt: string | null;
+  /**
+   * When someone else looked at it for the first time. Null for drafts, for those nobody has
+   * looked at, and for those that were closed before the last two weeks.
+   */
+  firstReviewAt: string | null;
+}
+
 /** A fine-grained token covers one owner. A classic one covers all that the account can see. */
 export type TokenKind = 'fine_grained' | 'classic';
 
@@ -130,6 +150,8 @@ export interface AccessibleRepositories {
 
 export interface MonitoredRepository extends RepositorySelection {
   openPullRequests: number;
+  /** Whether the pull requests that ended during the last twelve weeks have been read. */
+  hasHistory: boolean;
   lastSuccessAt: string | null;
   error: AppError | null;
 }

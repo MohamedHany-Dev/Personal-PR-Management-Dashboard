@@ -42,7 +42,7 @@ import { LabelChip } from '../../shared/label-chip';
   styles: `
     legend {
       padding: 0 0 5px;
-      color: var(--paper-ink);
+      color: var(--own-ink);
       font-weight: 600;
     }
     .chosen {
@@ -54,15 +54,15 @@ import { LabelChip } from '../../shared/label-chip';
     .chosen .button {
       min-height: 22px;
       padding: 0 8px 0 5px;
-      border: 1px dashed var(--paper-line-strong);
+      border: 1px dashed var(--own-line-strong);
       border-radius: 11px;
       background: none;
-      color: var(--paper-ink);
+      color: var(--own-ink);
       font-size: 0.71875rem;
       --icon-size: 12px;
     }
     .chosen .button:hover {
-      background: var(--paper-raised);
+      background: var(--own-raised);
     }
     [popover] {
       width: 250px;

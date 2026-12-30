@@ -2,12 +2,14 @@ import {
   AccessibleRepository,
   Activity,
   AppError,
+  AvatarImage,
   Connection,
   DISCONNECTED,
   Label,
   LabelInput,
   LocalData,
   MonitoredRepository,
+  PastPullRequest,
   Priority,
   PullRequest,
   RepositorySelection,
@@ -31,12 +33,14 @@ export class FakeBackend extends Backend {
     isTokenRejected: false,
   };
   prs: PullRequest[] = [];
+  avatarImages: AvatarImage[] = [];
   activity: Activity[] = [];
+  past: PastPullRequest[] = [];
   accessible: AccessibleRepository[] = [];
   organizationsLeftOut = 0;
   monitored: MonitoredRepository[] = [];
   labelList: Label[] = [];
-  preferences: Settings = { syncIntervalMinutes: 10, staleAfterDays: 7, theme: 'system', showWidget: true };
+  preferences: Settings = { syncIntervalMinutes: 10, staleAfterDays: 7, theme: 'dark', showWidget: true };
   status: SyncStatus = {
     isRunning: false,
     done: 0,
@@ -103,6 +107,7 @@ export class FakeBackend extends Backend {
         name: r.name,
         isPrivate: r.isPrivate,
         openPullRequests: this.prs.filter((pr) => pr.repositoryId === r.id).length,
+        hasHistory: false,
         lastSuccessAt: null,
         error: null,
       }));
@@ -115,9 +120,14 @@ export class FakeBackend extends Backend {
     if (this.account.isConnected) return shown;
     return shown.map((pr) => ({ ...pr, isMine: false, attention: { ...pr.attention, waitingForMe: false } }));
   }
+  async avatars() {
+    return structuredClone(this.avatarImages);
+  }
   async recentActivity() {
-    const hidden = this.monitored.length === 0 && this.deselected.size > 0;
-    return hidden ? [] : structuredClone(this.activity);
+    return this.isEverythingDeselected() ? [] : structuredClone(this.activity);
+  }
+  async history() {
+    return this.isEverythingDeselected() ? [] : structuredClone(this.past);
   }
   async openPullRequest(id: number) {
     this.throwIfAsked();
@@ -200,6 +210,10 @@ export class FakeBackend extends Backend {
   /** Reports a click on a number in the widget, as the Rust side does. */
   openView(view: WidgetView) {
     this.viewListeners.forEach((listener) => listener(view));
+  }
+
+  private isEverythingDeselected() {
+    return this.monitored.length === 0 && this.deselected.size > 0;
   }
 
   private change(id: number, change: Partial<LocalData>) {

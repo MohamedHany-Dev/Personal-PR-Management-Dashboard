@@ -29,7 +29,7 @@ import { Sidebar } from './shell/sidebar';
     }
     main {
       min-height: 0;
-      background: var(--surface);
+      background: var(--page);
       overflow: hidden;
     }
     .failure {

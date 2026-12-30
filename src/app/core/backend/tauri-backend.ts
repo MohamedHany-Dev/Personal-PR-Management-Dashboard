@@ -4,10 +4,12 @@ import { listen } from '@tauri-apps/api/event';
 import {
   AccessibleRepositories,
   Activity,
+  AvatarImage,
   Connection,
   Label,
   LabelInput,
   MonitoredRepository,
+  PastPullRequest,
   Priority,
   PullRequest,
   RepositorySelection,
@@ -31,7 +33,9 @@ export class TauriBackend extends Backend {
     invoke<void>('set_repositories_monitored', { repositories, monitored });
 
   pullRequests = () => invoke<PullRequest[]>('list_pull_requests');
+  avatars = () => invoke<AvatarImage[]>('list_avatars');
   recentActivity = () => invoke<Activity[]>('list_recent_activity');
+  history = () => invoke<PastPullRequest[]>('list_history');
   openPullRequest = (id: number) => invoke<void>('open_pull_request', { id });
 
   setPriority = (id: number, priority: Priority) => invoke<void>('set_priority', { id, priority });

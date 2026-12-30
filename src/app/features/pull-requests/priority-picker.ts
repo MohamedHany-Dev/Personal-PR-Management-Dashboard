@@ -30,15 +30,15 @@ import { PRIORITIES } from './names';
   styles: `
     legend {
       padding: 0 0 5px;
-      color: var(--paper-ink);
+      color: var(--own-ink);
       font-weight: 600;
     }
     .options {
       display: grid;
       grid-template-columns: repeat(5, 1fr);
-      border: 1px solid var(--paper-line-strong);
+      border: 1px solid var(--own-line-strong);
       border-radius: var(--radius-small);
-      background: var(--paper-raised);
+      background: var(--own-raised);
       overflow: hidden;
     }
     label {
@@ -49,14 +49,14 @@ import { PRIORITIES } from './names';
       font-size: 0.75rem;
     }
     label + label {
-      border-left: 1px solid var(--paper-line);
+      border-left: 1px solid var(--own-line);
     }
     label:hover {
-      background: var(--paper);
+      background: var(--own);
     }
     .chosen,
     .chosen:hover {
-      background: var(--paper-line);
+      background: var(--own-line);
       font-weight: 600;
     }
     label:has(:focus-visible) {

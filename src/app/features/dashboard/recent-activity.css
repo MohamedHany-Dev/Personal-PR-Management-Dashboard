@@ -1,0 +1,66 @@
+:host {
+  container: activity / inline-size;
+}
+
+ul {
+  columns: 2;
+  column-gap: 28px;
+  margin-bottom: -9px;
+}
+
+li {
+  border-top: 1px solid var(--line);
+  break-inside: avoid;
+}
+
+@container activity (max-width: 680px) {
+  ul {
+    columns: 1;
+  }
+}
+
+/* Whoever did it, with what they did in the corner. */
+.who {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 3px;
+}
+
+app-avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 0.6875rem;
+}
+
+app-avatar + app-icon {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  padding: 1px;
+  border-radius: 50%;
+  background: var(--surface);
+  --icon-size: 13px;
+}
+
+.opened {
+  color: var(--opened);
+}
+.approved {
+  color: var(--approved);
+}
+.merged {
+  color: var(--merged);
+}
+.closed {
+  color: var(--closed);
+}
+.changes_requested {
+  color: var(--changes);
+}
+.commented {
+  color: var(--commented);
+}

@@ -8,6 +8,8 @@ import { Backend } from '../core/backend/backend';
 import { FakeBackend } from '../core/backend/fake-backend';
 import { Clock } from '../core/clock';
 import { Startup } from '../core/startup';
+import { AvatarStore } from '../core/stores/avatars.store';
+import { HistoryStore } from '../core/stores/history.store';
 import { Widget } from '../widget/widget';
 import { NOW } from './fixtures';
 
@@ -31,7 +33,12 @@ export class AppDriver {
         { provide: Clock, useValue: { now: signal(NOW) } },
       ],
     });
-    await TestBed.inject(Startup).run();
+    const starts = [
+      TestBed.inject(Startup).run(),
+      TestBed.inject(AvatarStore).start(),
+      TestBed.inject(HistoryStore).start(),
+    ];
+    await Promise.all(starts);
     const driver = new AppDriver(backend, TestBed.createComponent(App));
     await TestBed.inject(Router).navigateByUrl(path);
     await driver.settle();

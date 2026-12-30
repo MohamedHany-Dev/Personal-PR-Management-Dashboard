@@ -49,7 +49,7 @@ thead th {
   top: 0;
   z-index: 1;
   padding-block: 0;
-  background: var(--surface);
+  background: var(--page);
   color: var(--ink-faint);
   font-size: 0.75rem;
   font-weight: 500;
@@ -80,11 +80,11 @@ thead app-icon {
   --icon-size: 12px;
 }
 
-/* The priority is the user's own, so its column is paper. */
+/* The priority is the user's own, so its column has that ground. */
 .priority {
   padding-inline: 16px 8px;
-  background: var(--paper);
-  border-bottom-color: var(--paper-line);
+  background: var(--own);
+  border-bottom-color: var(--own-line);
 }
 
 tbody tr {
@@ -183,7 +183,7 @@ tbody tr:has(.title:focus-visible) > .subject {
   right: -4px;
   bottom: -3px;
   border-radius: 50%;
-  background: var(--surface);
+  background: var(--page);
   --icon-size: 12px;
 }
 
@@ -222,7 +222,7 @@ tbody tr:has(.title:focus-visible) > .subject {
 }
 
 .stale app-icon {
-  color: var(--pending);
+  color: var(--danger);
 }
 
 .open {

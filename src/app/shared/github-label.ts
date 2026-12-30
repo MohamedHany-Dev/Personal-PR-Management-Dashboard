@@ -2,7 +2,7 @@ import { Component, input } from '@angular/core';
 
 import { GitHubLabel } from '../core/models';
 
-/** A label as it is on GitHub, in its colour there. Unlike the user's own, it has no paper and no dot. */
+/** A label as it is on GitHub, in its colour there. Unlike the user's own, it has no violet ground and no dot. */
 @Component({
   selector: 'app-github-label',
   template: '{{ label().name }}',

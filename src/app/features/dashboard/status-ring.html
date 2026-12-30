@@ -1,0 +1,31 @@
+<section app-panel icon="pie" heading="PR status distribution" [about]="'Of the last ' + weeks + ' weeks'">
+  <div class="body">
+    <!-- With this radius the ring is 100 long, so that every length is a percentage. -->
+    <svg viewBox="0 0 38 38" aria-hidden="true">
+      <circle class="empty" cx="19" cy="19" r="15.9155" />
+      @for (part of parts(); track part.id) {
+        @if (part.length) {
+          <circle
+            cx="19"
+            cy="19"
+            r="15.9155"
+            [class]="part.id"
+            [attr.stroke-dasharray]="part.length + ' ' + (100 - part.length)"
+            [attr.stroke-dashoffset]="25 - part.start"
+          />
+        }
+      }
+      <text x="19" y="19.5">{{ total() }}</text>
+      <text class="unit" x="19" y="24.5">in total</text>
+    </svg>
+    <ul>
+      @for (part of parts(); track part.id) {
+        <li>
+          <i [class]="part.id"></i>
+          <span>{{ part.name }}</span>&ngsp; <strong>{{ part.amount }}</strong>&ngsp;
+          <span class="share">{{ part.share }}</span>
+        </li>
+      }
+    </ul>
+  </div>
+</section>

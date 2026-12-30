@@ -1,19 +1,22 @@
-//! Copies open pull requests from GitHub into the local database.
+//! Copies pull requests from GitHub into the local database: those that are open, and what became of the others.
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use futures::stream::{self, StreamExt, TryStreamExt};
 use secrecy::SecretString;
 
 use super::context::AppContext;
+use crate::domain::avatar::AvatarUrls;
 use crate::domain::error::{AppError, ErrorKind, Result};
-use crate::domain::pull_request::{PullRequest, Review};
+use crate::domain::history;
+use crate::domain::pull_request::{PullRequest, PullRequestState};
 use crate::domain::repository::RepoRef;
-use crate::infrastructure::github::OpenPullRequests;
+use crate::infrastructure::github::{Listing, ReviewList};
 use crate::infrastructure::persistence::account;
+use crate::infrastructure::persistence::avatars;
 use crate::infrastructure::persistence::pull_requests::{self, Known};
-use crate::infrastructure::persistence::repositories::{self, SyncTarget};
+use crate::infrastructure::persistence::repositories::{self, Bookmark, SyncTarget};
 
 /// Requests in flight at once. GitHub asks for fewer than 100.
 const PARALLEL_REQUESTS: usize = 6;
@@ -92,19 +95,15 @@ async fn sync_each(
 /// Every pull request is stored together with its reviews. Until all of them are
 /// in, none is closed and the repository does not count as synced.
 async fn sync_repository(ctx: &AppContext, token: &SecretString, target: &SyncTarget) -> Result<()> {
-    let listed = match ctx
-        .github
-        .open_pull_requests(token, &target.repo, target.etag.as_deref())
-        .await?
-    {
-        OpenPullRequests::Listed(listed) => listed,
-        OpenPullRequests::NotModified => {
-            return ctx
-                .db
-                .with(|c| repositories::record_success(c, target.id, target.etag.as_deref(), Utc::now()));
-        }
+    let now = Utc::now();
+    let oldest = now - history::PERIOD;
+    let (news, bookmark) = read_lists(ctx, token, target, oldest).await?;
+    let Some(news) = news else {
+        return ctx
+            .db
+            .with(|c| repositories::record_success(c, target.id, &bookmark, now));
     };
-    let repo = match listed.repository {
+    let repo = match news.repository {
         Some((id, _)) if id != target.id => {
             return Err(AppError::not_found(
                 "This name now belongs to a different repository. Remove it in Settings and select the right one.",
@@ -120,22 +119,35 @@ async fn sync_repository(ctx: &AppContext, token: &SecretString, target: &SyncTa
         .map(|pr| (pr.id, pr))
         .collect();
 
-    // By id: a pull request opened while we were paging can be listed twice.
-    let mut found: BTreeMap<i64, PullRequest> = listed.pull_requests.into_iter().map(|pr| (pr.id, pr)).collect();
+    // By id: one opened while we were paging is listed twice, and one that was closed
+    // or opened again between the two answers is in both lists. The later change counts.
+    let mut found: BTreeMap<i64, PullRequest> = BTreeMap::new();
+    for pr in news.pull_requests {
+        let is_wanted =
+            pr.state == PullRequestState::Open || known.contains_key(&pr.id) || pr.closed_at >= Some(oldest);
+        let is_later = found.get(&pr.id).is_none_or(|other| other.updated_at < pr.updated_at);
+        if is_wanted && is_later {
+            found.insert(pr.id, pr);
+        }
+    }
     let left = known
         .values()
-        .filter(|pr| pr.is_open && !found.contains_key(&pr.id))
+        .filter(|pr| news.has_open_changed && pr.is_open && !found.contains_key(&pr.id))
         .collect();
     let (closed, unknown) = look_up(ctx, token, &repo, left).await?;
     found.extend(closed.into_iter().map(|pr| (pr.id, pr)));
 
     let found: Vec<PullRequest> = found.into_values().collect();
     for batch in found.chunks(BATCH) {
-        let reviews = changed_reviews(ctx, token, &repo, batch, &known).await?;
+        let reviews = changed_reviews(ctx, token, &repo, batch, &known, now).await?;
         ctx.db.write(|c| {
-            repositories::forget_etag(c, target.id)?;
+            repositories::forget_etags(c, target.id)?;
             for pr in batch {
-                pull_requests::save(c, target.id, pr, reviews.get(&pr.id).map(Vec::as_slice), Utc::now())?;
+                let read = reviews.get(&pr.id);
+                pull_requests::save(c, target.id, pr, read.map(|read| &read.reviews[..]), Utc::now())?;
+                if let Some(read) = read {
+                    avatars::note(c, &read.avatar_urls)?;
+                }
             }
             Ok(())
         })?;
@@ -144,9 +156,72 @@ async fn sync_repository(ctx: &AppContext, token: &SecretString, target: &SyncTa
         for id in unknown {
             pull_requests::mark_closed(c, id, Utc::now())?;
         }
+        avatars::note(c, &news.avatar_urls)?;
         repositories::rename(c, target.id, &repo)?;
-        repositories::record_success(c, target.id, listed.etag.as_deref(), Utc::now())
+        repositories::record_success(c, target.id, &bookmark, Utc::now())
     })
+}
+
+/// What the lists of a repository say, as far as they have changed.
+#[derive(Default)]
+struct News {
+    pull_requests: Vec<PullRequest>,
+    avatar_urls: AvatarUrls,
+    /// The id and current name of the repository that answered.
+    repository: Option<(i64, RepoRef)>,
+    /// Whether the list of open pull requests is part of it. Otherwise none has left that list.
+    has_open_changed: bool,
+}
+
+/// Asks for both lists at once: what is open, and what ended since `oldest` or since the last
+/// time. Without news, neither has changed. The bookmark is the one for the next time.
+async fn read_lists(
+    ctx: &AppContext,
+    token: &SecretString,
+    target: &SyncTarget,
+    oldest: DateTime<Utc>,
+) -> Result<(Option<News>, Bookmark)> {
+    let (repo, mut bookmark) = (&target.repo, target.bookmark.clone());
+    let read_from = bookmark.closed_read_to.map_or(oldest, |read_to| read_to.max(oldest));
+    let (open, closed) = futures::join!(
+        ctx.github.open_pull_requests(token, repo, bookmark.etag.as_deref()),
+        ctx.github
+            .closed_pull_requests(token, repo, read_from, bookmark.closed_etag.as_deref()),
+    );
+    let mut lists = Vec::new();
+    let has_open_changed = match open? {
+        Listing::Listed(open) => {
+            bookmark.etag.clone_from(&open.etag);
+            lists.push(open);
+            true
+        }
+        Listing::NotModified => false,
+    };
+    match closed {
+        Ok(Listing::Listed(closed)) => {
+            let latest = closed.pull_requests.iter().map(|pr| pr.updated_at).max();
+            bookmark.closed_read_to = Some(latest.unwrap_or(read_from));
+            bookmark.closed_etag.clone_from(&closed.etag);
+            lists.push(closed);
+        }
+        Ok(Listing::NotModified) => {}
+        // The past can wait for the next sync. What is open now cannot.
+        Err(error) if error.kind == ErrorKind::GithubUnavailable => {}
+        Err(error) => return Err(error),
+    }
+    if lists.is_empty() {
+        return Ok((None, bookmark));
+    }
+    let mut news = News {
+        has_open_changed,
+        ..News::default()
+    };
+    for list in lists {
+        news.pull_requests.extend(list.pull_requests);
+        news.avatar_urls.extend(list.avatar_urls);
+        news.repository = news.repository.or(list.repository);
+    }
+    Ok((Some(news), bookmark))
 }
 
 /// Asks what became of pull requests that are no longer open. The second list
@@ -182,18 +257,23 @@ async fn look_up(
     Ok((closed, unknown))
 }
 
-/// Reviews by pull request id, leaving out pull requests that did not change since we last asked.
+/// Reviews by pull request id, leaving out pull requests that did not change since we last asked,
+/// and those that ended too long ago for anyone to care.
 async fn changed_reviews(
     ctx: &AppContext,
     token: &SecretString,
     repo: &RepoRef,
     pull_requests: &[PullRequest],
     known: &HashMap<i64, Known>,
-) -> Result<HashMap<i64, Vec<Review>>> {
+    now: DateTime<Utc>,
+) -> Result<HashMap<i64, ReviewList>> {
     let mut requests = Vec::new();
     for pr in pull_requests {
-        let synced_for = known.get(&pr.id).and_then(|known| known.reviews_synced_for);
-        if synced_for != Some(pr.updated_at) {
+        let known = known.get(&pr.id);
+        let was_open = known.is_some_and(|known| known.is_open);
+        let ended_long_ago = pr.closed_at.is_some_and(|at| at < now - history::REVIEWED_PERIOD);
+        let has_changed = known.and_then(|known| known.reviews_synced_for) != Some(pr.updated_at);
+        if has_changed && (was_open || !ended_long_ago) {
             let (id, number) = (pr.id, pr.number);
             requests.push(async move { Ok((id, ctx.github.reviews(token, repo, number).await?)) });
         }
@@ -202,7 +282,7 @@ async fn changed_reviews(
 }
 
 /// Runs a few requests at a time. The first failure cancels the rest.
-async fn in_parallel<T, C: Default + Extend<T>>(
+pub(super) async fn in_parallel<T, C: Default + Extend<T>>(
     requests: impl IntoIterator<Item = impl Future<Output = Result<T>>>,
 ) -> Result<C> {
     stream::iter(requests)
@@ -219,8 +299,7 @@ mod tests {
     use crate::domain::pull_request::ReviewStatus;
     use crate::infrastructure::persistence::pull_requests::PullRequestItem;
     use crate::infrastructure::persistence::repositories;
-    use crate::test_support::{World, pull_request_json, repository_json, review_json};
-    use chrono::{DateTime, Utc};
+    use crate::test_support::{World, days_ago, merged_json, pull_request_json, repository_json, review_json};
     use serde_json::{Value, json};
     use std::sync::Mutex;
     use wiremock::matchers::{header, header_exists, path, path_regex, query_param, query_param_is_missing};
@@ -242,13 +321,49 @@ mod tests {
         pr
     }
 
-    /// Replaces everything GitHub answers: this list, and no reviews on any pull request.
-    async fn github_has(world: &World, pull_requests: Vec<Value>) {
+    /// Replaces everything GitHub answers: this list of open pull requests, none
+    /// that are closed, and no reviews on any of them.
+    async fn github_has(world: &World, open: Vec<Value>) {
         world.server.reset().await;
-        answer(world, LIST, ok(json!(pull_requests)).insert_header("etag", "\"v1\"")).await;
-        Mock::given(path_regex(r"/reviews$"))
+        answer_list(world, "open", ok(json!(open)).insert_header("etag", "\"v1\"")).await;
+        answer_the_rest_with_nothing(world).await;
+    }
+
+    async fn answer_the_rest_with_nothing(world: &World) {
+        Mock::given(path_regex(r"/pulls$|/reviews$"))
             .respond_with(ok(json!([])))
             .with_priority(200)
+            .mount(&world.server)
+            .await;
+    }
+
+    /// Those that are no longer open, the latest change first. Each page leads to the next.
+    async fn github_has_closed(world: &World, etag: &str, pages: Vec<Vec<Value>>) {
+        let last = pages.len();
+        for (page, body) in (1..).zip(pages) {
+            let mut response = ok(json!(body)).insert_header("etag", etag);
+            if page < last {
+                let next = format!(
+                    "<{}{LIST}?state=closed&page={}>; rel=\"next\"",
+                    world.server.uri(),
+                    page + 1
+                );
+                response = response.insert_header("link", next);
+            }
+            let list = Mock::given(path(LIST)).and(query_param("state", "closed"));
+            let list = match page {
+                1 => list.and(query_param_is_missing("page")),
+                _ => list.and(query_param("page", page.to_string())),
+            };
+            list.respond_with(response).mount(&world.server).await;
+        }
+    }
+
+    /// From now on, GitHub sends no list again whose ETag it is given.
+    async fn nothing_changes_any_more(world: &World) {
+        Mock::given(header_exists("if-none-match"))
+            .respond_with(ResponseTemplate::new(304))
+            .with_priority(1)
             .mount(&world.server)
             .await;
     }
@@ -257,9 +372,41 @@ mod tests {
         Mock::given(path(at)).respond_with(response).mount(&world.server).await;
     }
 
-    async fn requested_paths(world: &World) -> Vec<String> {
+    async fn answer_list(world: &World, state: &str, response: ResponseTemplate) {
+        Mock::given(path(LIST))
+            .and(query_param("state", state))
+            .respond_with(response)
+            .mount(&world.server)
+            .await;
+    }
+
+    /// What GitHub was asked for since `github_has`: "open" and "closed" for the lists, such as
+    /// "12/reviews" for the rest. Sorted, because both lists are asked for at once.
+    async fn requested(world: &World) -> Vec<String> {
         let requests = world.server.received_requests().await.unwrap();
-        requests.iter().map(|r| r.url.path().to_owned()).collect()
+        let mut asked: Vec<String> = requests
+            .iter()
+            .map(|request| {
+                let query: HashMap<_, _> = request.url.query_pairs().collect();
+                let path = request.url.path().rsplit_once("/pulls").unwrap().1;
+                match (query.get("state"), query.get("page")) {
+                    (Some(state), None) => state.to_string(),
+                    (Some(state), Some(page)) => format!("{state} {page}"),
+                    _ => path.trim_start_matches('/').to_owned(),
+                }
+            })
+            .collect();
+        asked.sort();
+        asked
+    }
+
+    /// Number and state of every stored pull request that is not open.
+    fn ended(world: &World) -> Vec<(i64, String)> {
+        let read = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
+        let sql = "SELECT number, state FROM pull_requests WHERE state <> 'open' ORDER BY number";
+        let ended =
+            |c: &mut rusqlite::Connection| Ok(c.prepare(sql)?.query_map([], read)?.collect::<rusqlite::Result<_>>()?);
+        world.ctx.db.with(ended).unwrap()
     }
 
     fn numbers(items: &[PullRequestItem]) -> Vec<i64> {
@@ -383,20 +530,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unchanged_repository_costs_one_request() {
+    async fn unchanged_repository_costs_one_request_for_each_list() {
         let world = World::connected().await;
         github_has(&world, vec![pull_request_json(12)]).await;
+        github_has_closed(&world, "\"c1\"", vec![vec![merged_json(11, 20)]]).await;
         sync(&world).await;
 
         world.server.reset().await;
-        Mock::given(path(LIST))
-            .and(header("if-none-match", "\"v1\""))
-            .respond_with(ResponseTemplate::new(304))
-            .mount(&world.server)
-            .await;
+        for (state, etag) in [("open", "\"v1\""), ("closed", "\"c1\"")] {
+            Mock::given(query_param("state", state))
+                .and(header("if-none-match", etag))
+                .respond_with(ResponseTemplate::new(304))
+                .mount(&world.server)
+                .await;
+        }
         let report = sync(&world).await;
         assert_eq!(report.synced, 1);
-        assert_eq!(requested_paths(&world).await, [LIST]);
+        assert_eq!(requested(&world).await, ["closed", "open"]);
         assert_eq!(numbers(&world.open_items()), [12]);
     }
 
@@ -419,10 +569,7 @@ mod tests {
         .await;
         sync(&world).await;
 
-        assert_eq!(
-            requested_paths(&world).await,
-            [LIST, "/repos/acme/api/pulls/12/reviews"]
-        );
+        assert_eq!(requested(&world).await, ["12/reviews", "closed", "open"]);
         let approved = world.open_items().into_iter().find(|i| i.number == 13).unwrap();
         assert_eq!(
             approved.review_status,
@@ -469,14 +616,9 @@ mod tests {
         let next = format!("<{}{LIST}?page=2>; rel=\"next\"", world.server.uri());
         let two_pages = async |page_two: Vec<Value>| {
             world.server.reset().await;
-            // GitHub would answer 304 here, because page one has not changed.
+            nothing_changes_any_more(&world).await; // because page one has not changed
             Mock::given(path(LIST))
-                .and(header_exists("if-none-match"))
-                .respond_with(ResponseTemplate::new(304))
-                .with_priority(1)
-                .mount(&world.server)
-                .await;
-            Mock::given(path(LIST))
+                .and(query_param("state", "open"))
                 .and(query_param_is_missing("page"))
                 .respond_with(
                     ok(json!([pull_request_json(12)]))
@@ -490,10 +632,7 @@ mod tests {
                 .respond_with(ok(json!(page_two)))
                 .mount(&world.server)
                 .await;
-            Mock::given(path_regex(r"/reviews$"))
-                .respond_with(ok(json!([])))
-                .mount(&world.server)
-                .await;
+            answer_the_rest_with_nothing(&world).await;
             let mut merged = pull_request_json(11);
             merged["state"] = json!("closed");
             merged["merged_at"] = json!("2026-12-04T10:00:00Z");
@@ -533,6 +672,156 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_merge_that_the_other_list_tells_about_is_not_looked_up() {
+        let world = World::connected().await;
+        github_has(&world, vec![pull_request_json(12)]).await;
+        sync(&world).await;
+
+        github_has(&world, vec![]).await;
+        github_has_closed(&world, "\"c1\"", vec![vec![merged_json(12, 1)]]).await;
+        answer(
+            &world,
+            "/repos/acme/api/pulls/12/reviews",
+            ok(json!([review_json(1, "ana", "APPROVED")])),
+        )
+        .await;
+        sync(&world).await;
+
+        assert!(world.open_items().is_empty());
+        assert_eq!(ended(&world), [(12, "merged".to_owned())]);
+        assert_eq!(world.count("SELECT count(*) FROM pull_request_reviews"), 1);
+        assert_eq!(requested(&world).await, ["12/reviews", "closed", "open"]);
+    }
+
+    // Pull requests of the last weeks ---------------------------------------------
+
+    #[tokio::test]
+    async fn what_ended_lately_is_stored_even_if_it_was_never_seen_open() {
+        let world = World::connected().await;
+        let mut declined = merged_json(9, 30);
+        declined["merged_at"] = json!(null);
+        github_has(&world, vec![pull_request_json(12)]).await;
+        github_has_closed(&world, "\"c1\"", vec![vec![merged_json(11, 1), declined]]).await;
+        answer(
+            &world,
+            "/repos/acme/api/pulls/11/reviews",
+            ok(json!([review_json(1, "ana", "APPROVED")])),
+        )
+        .await;
+        assert_eq!(sync(&world).await.synced, 1);
+
+        assert_eq!(numbers(&world.open_items()), [12]);
+        assert_eq!(ended(&world), [(9, "closed".to_owned()), (11, "merged".to_owned())]);
+        assert_eq!(world.count("SELECT count(*) FROM pull_request_reviews"), 1);
+        // The reviews of number 9 are too old to matter.
+        assert_eq!(requested(&world).await, ["11/reviews", "12/reviews", "closed", "open"]);
+    }
+
+    #[tokio::test]
+    async fn what_ended_long_ago_is_left_out_unless_it_is_known() {
+        let world = World::connected().await;
+        github_has(&world, vec![pull_request_json(12)]).await;
+        sync(&world).await;
+
+        // Someone commented on all three only yesterday.
+        let revived = |number, title: &str| {
+            let mut pr = merged_json(number, 300);
+            pr["updated_at"] = json!(days_ago(1));
+            pr["title"] = json!(title);
+            pr
+        };
+        github_has(&world, vec![]).await;
+        let list = vec![vec![revived(12, "Known"), revived(3, "Never seen")]];
+        github_has_closed(&world, "\"c1\"", list).await;
+        sync(&world).await;
+        assert_eq!(ended(&world), [(12, "merged".to_owned())]);
+        assert_eq!(
+            world.count("SELECT count(*) FROM pull_requests WHERE title = 'Known'"),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn the_past_is_read_once_and_then_only_what_is_new() {
+        let world = World::connected().await;
+        let (old, older) = (merged_json(11, 20), merged_json(10, 50));
+        github_has(&world, vec![]).await;
+        github_has_closed(&world, "\"c1\"", vec![vec![old.clone()], vec![older.clone()]]).await;
+        sync(&world).await;
+        assert_eq!(requested(&world).await, ["closed", "closed 2", "open"]);
+
+        // Nothing is asked for twice, not even when the open pull requests change.
+        github_has(&world, vec![pull_request_json(12)]).await;
+        Mock::given(header("if-none-match", "\"c1\""))
+            .respond_with(ResponseTemplate::new(304))
+            .with_priority(1)
+            .mount(&world.server)
+            .await;
+        sync(&world).await;
+        assert_eq!(requested(&world).await, ["12/reviews", "closed", "open"]);
+
+        // One more was merged. The first page reaches back to what is known, so the second is not read.
+        github_has(&world, vec![pull_request_json(12)]).await;
+        let pages = vec![vec![merged_json(13, 1), old, older], vec![merged_json(9, 60)]];
+        github_has_closed(&world, "\"c2\"", pages).await;
+        sync(&world).await;
+        assert_eq!(requested(&world).await, ["13/reviews", "closed", "open"]);
+
+        let merged = |number| (number, "merged".to_owned());
+        assert_eq!(ended(&world), [merged(10), merged(11), merged(13)]);
+        assert_eq!(numbers(&world.open_items()), [12]);
+    }
+
+    #[tokio::test]
+    async fn a_merge_between_two_syncs_is_noticed_although_the_open_ones_are_the_same() {
+        let world = World::connected().await;
+        github_has(&world, vec![pull_request_json(12)]).await;
+        sync(&world).await;
+
+        nothing_changes_any_more(&world).await; // the empty list came without an ETag
+        github_has_closed(&world, "\"c1\"", vec![vec![merged_json(13, 0)]]).await;
+        sync(&world).await;
+        assert_eq!(ended(&world), [(13, "merged".to_owned())]);
+        assert_eq!(numbers(&world.open_items()), [12]);
+    }
+
+    #[tokio::test]
+    async fn the_later_change_counts_when_both_lists_name_a_pull_request() {
+        let world = World::connected().await;
+        let open = |number, days| {
+            let mut pr = pull_request_json(number);
+            pr["updated_at"] = json!(days_ago(days));
+            pr
+        };
+        // Number 12 was merged, and number 13 opened again, between the two answers.
+        github_has(&world, vec![open(12, 2), open(13, 1)]).await;
+        let closed = vec![vec![merged_json(12, 1), merged_json(13, 2)]];
+        github_has_closed(&world, "\"c1\"", closed).await;
+        sync(&world).await;
+        assert_eq!(ended(&world), [(12, "merged".to_owned())]);
+        assert_eq!(numbers(&world.open_items()), [13]);
+    }
+
+    #[tokio::test]
+    async fn trouble_with_the_past_does_not_hold_back_what_is_open() {
+        let world = World::connected().await;
+        let has_history = || {
+            let monitored = world.ctx.db.with(|c| repositories::list_monitored(c)).unwrap();
+            monitored[0].has_history
+        };
+        github_has(&world, vec![pull_request_json(12)]).await;
+        answer_list(&world, "closed", ResponseTemplate::new(502)).await;
+        let report = sync(&world).await;
+        assert_eq!((report.synced, report.failed), (1, 0));
+        assert_eq!(numbers(&world.open_items()), [12]);
+        assert!(!has_history(), "the numbers on the dashboard have to say so");
+
+        github_has(&world, vec![pull_request_json(12)]).await;
+        sync(&world).await;
+        assert!(has_history(), "read, although there was nothing");
+    }
+
+    #[tokio::test]
     async fn labels_are_those_on_github_even_when_only_a_label_changed() {
         let world = World::connected().await;
         let labelled = |labels: Value| {
@@ -565,6 +854,34 @@ mod tests {
         github_has(&world, vec![pull_request_json(12)]).await;
         sync(&world).await;
         assert_eq!(shown(), []);
+    }
+
+    #[tokio::test]
+    async fn notes_where_the_pictures_of_authors_and_reviewers_are() {
+        let world = World::connected().await;
+        let person =
+            |login: &str| json!({ "id": 1, "login": login, "type": "User", "avatar_url": format!("at/{login}") });
+        let mut pr = pull_request_json(12);
+        pr["user"] = person("mona");
+        pr["requested_reviewers"] = json!([person("ben")]);
+        let mut review = review_json(1, "ana", "APPROVED");
+        review["user"] = person("ana");
+        let mut merged = merged_json(11, 1);
+        merged["user"] = person("zoe");
+        github_has(&world, vec![pr]).await;
+        github_has_closed(&world, "\"c1\"", vec![vec![merged]]).await;
+        answer(&world, "/repos/acme/api/pulls/12/reviews", ok(json!([review]))).await;
+        sync(&world).await;
+
+        let due = world.ctx.db.with(|c| avatars::due(c, Utc::now())).unwrap();
+        let noted: Vec<(&str, &str)> = due.iter().map(|due| (due.login.as_str(), due.url.as_str())).collect();
+        let everyone = [
+            ("ana", "at/ana"),
+            ("ben", "at/ben"),
+            ("mona", "at/mona"),
+            ("zoe", "at/zoe"),
+        ];
+        assert_eq!(noted, everyone);
     }
 
     // Local data -------------------------------------------------------------
@@ -602,7 +919,7 @@ mod tests {
         world.server.reset().await;
         sync(&world).await;
         assert!(
-            requested_paths(&world).await.is_empty(),
+            requested(&world).await.is_empty(),
             "a deselected repository is not synced"
         );
 
@@ -670,7 +987,8 @@ mod tests {
         // PR 13 is gone from the list and PR 12 changed, but GitHub fails halfway through.
         let after = vec![changed_at(12, "2026-12-03T09:00:00Z")];
         world.server.reset().await;
-        answer(&world, LIST, ok(json!(after)).insert_header("etag", "\"v2\"")).await;
+        answer_list(&world, "open", ok(json!(after)).insert_header("etag", "\"v2\"")).await;
+        answer_the_rest_with_nothing(&world).await;
         answer(&world, "/repos/acme/api/pulls/13", ResponseTemplate::new(503)).await;
         answer(&world, "/repos/acme/api/pulls/12/reviews", ResponseTemplate::new(503)).await;
         assert_eq!(sync(&world).await.failed, 1);
@@ -724,11 +1042,8 @@ mod tests {
         github_has(&world, everything).await;
         assert_eq!(sync(&world).await.synced, 1);
         assert_eq!(world.open_items().len(), last as usize);
-        let asked = requested_paths(&world)
-            .await
-            .iter()
-            .filter(|path| path.ends_with("/reviews"))
-            .count();
+        let asked = requested(&world).await;
+        let asked = asked.iter().filter(|path| path.ends_with("/reviews")).count();
         assert_eq!(asked, 10, "reviews that are already here are not fetched again");
     }
 
@@ -745,8 +1060,8 @@ mod tests {
         let report = sync(&world).await;
         assert_eq!(report.stopped_by.unwrap().kind, ErrorKind::Unauthorized);
         assert_eq!(
-            requested_paths(&world).await.len(),
-            1,
+            requested(&world).await,
+            ["closed", "open"],
             "the second repository is not tried"
         );
         assert_eq!(world.count("SELECT is_token_rejected FROM github_account"), 1);
@@ -775,7 +1090,7 @@ mod tests {
         let error = sync(&world).await.stopped_by.unwrap();
         assert_eq!(error.kind, ErrorKind::RateLimited);
         assert_eq!(error.retry_at, Some(reset));
-        assert_eq!(requested_paths(&world).await.len(), 1);
+        assert_eq!(requested(&world).await, ["closed", "open"]);
     }
 
     #[tokio::test]
@@ -783,7 +1098,7 @@ mod tests {
         let world = World::disconnected().await;
         world.monitor(1, "acme", "api");
         assert_eq!(sync(&world).await.stopped_by.unwrap().kind, ErrorKind::NotConnected);
-        assert!(requested_paths(&world).await.is_empty());
+        assert!(requested(&world).await.is_empty());
     }
 
     // Repositories that move -----------------------------------------------------
@@ -812,12 +1127,24 @@ mod tests {
         github_has(&world, vec![pull_request_json(12)]).await;
         sync(&world).await;
 
-        let mut stranger = pull_request_json(50);
-        stranger["base"]["repo"] = repository_json(777, "acme", "api");
-        github_has(&world, vec![stranger]).await;
+        let of_a_stranger = |mut pr: Value| {
+            pr["base"]["repo"] = repository_json(777, "acme", "api");
+            pr
+        };
+        github_has(&world, vec![of_a_stranger(pull_request_json(50))]).await;
         sync(&world).await;
-
         assert_eq!(numbers(&world.open_items()), [12]);
         assert_eq!(repository_error(&world, 1).unwrap().kind, ErrorKind::NotFound);
+
+        github_has(&world, vec![]).await;
+        github_has_closed(&world, "\"c1\"", vec![vec![of_a_stranger(merged_json(51, 1))]]).await;
+        sync(&world).await;
+        assert_eq!(
+            numbers(&world.open_items()),
+            [12],
+            "nor when only the past is left to tell"
+        );
+        assert_eq!(repository_error(&world, 1).unwrap().kind, ErrorKind::NotFound);
+        assert_eq!(ended(&world), []);
     }
 }

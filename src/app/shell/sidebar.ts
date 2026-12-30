@@ -18,7 +18,7 @@ const MAIN: readonly [ViewId, IconName][] = [
 ];
 
 const BY_STATUS: readonly [ViewId, IconName][] = [
-  ['review', 'pending'],
+  ['review', 'review'],
   ['author', 'pencil'],
   ['changes', 'changes'],
   ['approved', 'approved'],

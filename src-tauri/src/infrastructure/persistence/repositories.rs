@@ -22,7 +22,18 @@ pub struct RepositorySelection {
 pub struct SyncTarget {
     pub id: i64,
     pub repo: RepoRef,
+    pub bookmark: Bookmark,
+}
+
+/// How far a repository has been read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bookmark {
+    /// Of the list of open pull requests.
     pub etag: Option<String>,
+    /// Of the list of those that are no longer open.
+    pub closed_etag: Option<String>,
+    /// Every change to them up to this moment has been read. `None` before the first time.
+    pub closed_read_to: Option<DateTime<Utc>>,
 }
 
 /// Deselecting hides a repository and keeps everything stored about it.
@@ -55,6 +66,7 @@ pub fn set_monitored(
 pub fn list_monitored(c: &Connection) -> Result<Vec<MonitoredRepository>> {
     let mut statement = c.prepare(
         "SELECT r.id, r.owner, r.name, r.is_private, s.last_success_at, s.last_error_kind, s.last_error_message,
+                s.closed_read_to IS NOT NULL AS has_history,
                 (SELECT count(*) FROM pull_requests p WHERE p.repository_id = r.id AND p.state = 'open')
                     AS open_pull_requests
          FROM monitored_repositories r LEFT JOIN sync_state s ON s.repository_id = r.id
@@ -75,6 +87,7 @@ pub fn list_monitored(c: &Connection) -> Result<Vec<MonitoredRepository>> {
             name: row.get("name")?,
             is_private: row.get("is_private")?,
             open_pull_requests: row.get("open_pull_requests")?,
+            has_history: row.get("has_history")?,
             last_success_at: row.get::<_, Option<Timestamp>>("last_success_at")?.map(|at| at.0),
             error,
         })
@@ -84,7 +97,7 @@ pub fn list_monitored(c: &Connection) -> Result<Vec<MonitoredRepository>> {
 
 pub fn sync_targets(c: &Connection) -> Result<Vec<SyncTarget>> {
     let mut statement = c.prepare(
-        "SELECT r.id, r.owner, r.name, s.etag
+        "SELECT r.id, r.owner, r.name, s.etag, s.closed_etag, s.closed_read_to
          FROM monitored_repositories r LEFT JOIN sync_state s ON s.repository_id = r.id
          WHERE r.is_enabled = 1
          ORDER BY r.full_name COLLATE NOCASE",
@@ -96,7 +109,11 @@ pub fn sync_targets(c: &Connection) -> Result<Vec<SyncTarget>> {
         targets.push(SyncTarget {
             id: row.get("id")?,
             repo,
-            etag: row.get("etag")?,
+            bookmark: Bookmark {
+                etag: row.get("etag")?,
+                closed_etag: row.get("closed_etag")?,
+                closed_read_to: row.get::<_, Option<Timestamp>>("closed_read_to")?.map(|at| at.0),
+            },
         });
     }
     Ok(targets)
@@ -122,13 +139,21 @@ pub fn rename(c: &Connection, id: i64, repo: &RepoRef) -> Result<()> {
     Ok(())
 }
 
-pub fn record_success(c: &Connection, id: i64, etag: Option<&str>, now: DateTime<Utc>) -> Result<()> {
+pub fn record_success(c: &Connection, id: i64, bookmark: &Bookmark, now: DateTime<Utc>) -> Result<()> {
     c.execute(
-        "INSERT INTO sync_state (repository_id, last_attempt_at, last_success_at, etag) VALUES (?1, ?2, ?2, ?3)
+        "INSERT INTO sync_state (repository_id, last_attempt_at, last_success_at, etag, closed_etag, closed_read_to)
+         VALUES (?1, ?2, ?2, ?3, ?4, ?5)
          ON CONFLICT (repository_id) DO UPDATE SET
              last_attempt_at = excluded.last_attempt_at, last_success_at = excluded.last_success_at,
-             last_error_kind = NULL, last_error_message = NULL, etag = excluded.etag",
-        params![id, Timestamp(now), etag],
+             last_error_kind = NULL, last_error_message = NULL, etag = excluded.etag,
+             closed_etag = excluded.closed_etag, closed_read_to = excluded.closed_read_to",
+        params![
+            id,
+            Timestamp(now),
+            bookmark.etag,
+            bookmark.closed_etag,
+            bookmark.closed_read_to.map(Timestamp),
+        ],
     )?;
     Ok(())
 }
@@ -146,8 +171,11 @@ pub fn record_failure(c: &Connection, id: i64, error: &AppError, now: DateTime<U
     Ok(())
 }
 
-/// Makes the next sync read the whole list again, whatever happens to this one.
-pub fn forget_etag(c: &Connection, id: i64) -> Result<()> {
-    c.execute("UPDATE sync_state SET etag = NULL WHERE repository_id = ?1", [id])?;
+/// Makes the next sync read both lists again, whatever happens to this one.
+pub fn forget_etags(c: &Connection, id: i64) -> Result<()> {
+    c.execute(
+        "UPDATE sync_state SET etag = NULL, closed_etag = NULL WHERE repository_id = ?1",
+        [id],
+    )?;
     Ok(())
 }

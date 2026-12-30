@@ -75,6 +75,8 @@ pub struct MonitoredRepository {
     pub name: String,
     pub is_private: bool,
     pub open_pull_requests: i64,
+    /// Whether the pull requests that ended during the last weeks have been read.
+    pub has_history: bool,
     pub last_success_at: Option<DateTime<Utc>>,
     /// Why the latest sync of this repository failed. Cleared by the next success.
     pub error: Option<AppError>,

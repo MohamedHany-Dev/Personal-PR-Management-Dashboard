@@ -7,12 +7,12 @@ import { RepositoryStore } from '../core/stores/repositories.store';
 import { SyncStore } from '../core/stores/sync.store';
 import { count } from '../core/text';
 import { PrOverview } from '../features/pull-requests/overview';
-import { Icon } from '../shared/icon';
+import { Icon, IconName } from '../shared/icon';
 
-const NUMBERS: { view: WidgetView; name: string }[] = [
-  { view: 'my-turn', name: 'for you' },
-  { view: 'all', name: 'open' },
-  { view: 'review', name: 'to review' },
+const NUMBERS: { view: WidgetView; name: string; icon: IconName }[] = [
+  { view: 'my-turn', name: 'for you', icon: 'inbox' },
+  { view: 'all', name: 'open', icon: 'pull' },
+  { view: 'review', name: 'to review', icon: 'review' },
 ];
 
 /** More pixels than a hand trembles during a click. */

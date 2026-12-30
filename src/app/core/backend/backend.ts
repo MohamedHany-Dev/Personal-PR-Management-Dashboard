@@ -2,10 +2,12 @@ import {
   AccessibleRepositories,
   Activity,
   AppError,
+  AvatarImage,
   Connection,
   Label,
   LabelInput,
   MonitoredRepository,
+  PastPullRequest,
   Priority,
   PullRequest,
   RepositorySelection,
@@ -28,7 +30,11 @@ export abstract class Backend {
   abstract setRepositoriesMonitored(repositories: RepositorySelection[], monitored: boolean): Promise<void>;
 
   abstract pullRequests(): Promise<PullRequest[]>;
+  /** The pictures of the people on them. Whoever has none on GitHub is left out. */
+  abstract avatars(): Promise<AvatarImage[]>;
   abstract recentActivity(): Promise<Activity[]>;
+  /** What is open, and what was merged or closed during the last twelve weeks. */
+  abstract history(): Promise<PastPullRequest[]>;
   /** Opens the pull request on GitHub, in the default browser. */
   abstract openPullRequest(id: number): Promise<void>;
 

@@ -57,5 +57,5 @@ select.input {
 }
 
 .suggestions button:hover {
-  outline: 1px solid var(--paper-line-strong);
+  outline: 1px solid var(--own-line-strong);
 }

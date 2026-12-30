@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 
-use chrono::Utc;
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use wiremock::MockServer;
@@ -61,6 +61,24 @@ pub fn pull_request_json(number: i64) -> Value {
     })
 }
 
+/// So many days before now, to the second, as in GitHub's answers.
+pub fn days_ago(days: i64) -> DateTime<Utc> {
+    let now = Utc::now().timestamp() - TimeDelta::days(days).num_seconds();
+    DateTime::from_timestamp(now, 0).unwrap()
+}
+
+/// The same pull request as `pull_request_json`, but merged that many days ago, two days after it was opened.
+pub fn merged_json(number: i64, days: i64) -> Value {
+    let text = |days| json!(days_ago(days).to_rfc3339_opts(SecondsFormat::Secs, true));
+    let mut pr = pull_request_json(number);
+    pr["state"] = json!("closed");
+    pr["created_at"] = text(days + 2);
+    for moment in ["updated_at", "closed_at", "merged_at"] {
+        pr[moment] = text(days);
+    }
+    pr
+}
+
 pub fn review_json(id: i64, login: &str, state: &str) -> Value {
     json!({
         "id": id,
@@ -72,6 +90,24 @@ pub fn review_json(id: i64, login: &str, state: &str) -> Value {
         "commit_id": "aaa",
         "author_association": "MEMBER"
     })
+}
+
+/// A server that hangs up on everyone, as if there was no connection. Returns its address.
+pub async fn server_that_hangs_up() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            drop(socket);
+        }
+    });
+    address
+}
+
+/// The beginning of a square PNG, as far as PRFlow looks at it.
+pub fn png(size: u32) -> Vec<u8> {
+    let header = [size.to_be_bytes(), size.to_be_bytes(), [8, 2, 0, 0]].concat();
+    [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &header, b"\0 and so on"].concat()
 }
 
 /// The same pull request as `pull_request_json`, already in PRFlow's own type.

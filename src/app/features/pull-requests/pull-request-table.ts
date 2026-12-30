@@ -27,7 +27,7 @@ import { Sort, SortColumn } from './sorting';
 import { isStale } from './views';
 
 const REVIEWER_ICONS: Record<ReviewerState, IconName> = {
-  requested: 'pending',
+  requested: 'review',
   approved: 'approved',
   changes_requested: 'changes',
   commented: 'comment',
